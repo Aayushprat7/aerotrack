@@ -1,13 +1,12 @@
-// AeroTrack Price Intelligence & Future Forecast Engine
-// Interactive high-fidelity Canvas chart with Indian Rupee (₹) and domestic/international price modeling
+// AeroTrack Price Intelligence Chart Engine (Live Multi-Date Google Flights Curve)
 
 class AeroPriceTracker {
   constructor() {
     this.canvas = null;
     this.ctx = null;
+    this.points = [];
     this.data = null;
     this.hoverIndex = -1;
-    this.hoverType = null;
     this.animationProgress = 0;
   }
 
@@ -35,281 +34,252 @@ class AeroPriceTracker {
     const dpr = window.devicePixelRatio || 1;
     this.canvas.width = rect.width * dpr;
     this.canvas.height = rect.height * dpr;
-    this.ctx.scale(dpr, dpr);
+    this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     this.cssWidth = rect.width;
     this.cssHeight = rect.height;
   }
 
   setData(trendData) {
     this.data = trendData;
+    const f = Array.isArray(trendData.forecast) ? trendData.forecast : [];
+    const h = Array.isArray(trendData.history) ? trendData.history : [];
+
+    const futurePts = f.map((pt) => ({
+      dateStr: pt.dateStr,
+      dayOfWeek: pt.dayOfWeek,
+      price: pt.projectedPrice,
+      nonstopPrice: pt.nonstopLowestPrice,
+      isDip: pt.isDip,
+      isHistory: false
+    }));
+
+    const historyPts = h.map((pt) => ({
+      dateStr: pt.dateStr,
+      dayOfWeek: pt.dayOfWeek,
+      price: pt.price,
+      isDip: pt.isBestDay,
+      isHistory: Boolean(pt.isHistory)
+    }));
+
+    // Plot both Google Flights 60-day history (when available) and next 28-day live departure fares
+    if (h.length >= 3 && f.length >= 3) {
+      this.points = [...historyPts, ...futurePts];
+    } else if (f.length >= 3) {
+      this.points = futurePts;
+    } else {
+      this.points = [...historyPts, ...futurePts];
+    }
+
     this.animationProgress = 0;
     this.animateDraw();
-    this.updateRecommendationUI(trendData.recommendation);
+    this.updateRecommendationUI(trendData);
   }
 
   animateDraw() {
     if (this.animationProgress < 1) {
-      this.animationProgress += 0.05;
+      this.animationProgress = Math.min(1, this.animationProgress + 0.1);
       this.render();
       requestAnimationFrame(() => this.animateDraw());
     } else {
-      this.animationProgress = 1;
       this.render();
     }
   }
 
-  updateRecommendationUI(rec) {
+  updateRecommendationUI(data) {
+    const rec = data?.recommendation;
     if (!rec) return;
 
+    const badge = document.getElementById('price-source-badge');
     const actionBadge = document.getElementById('price-action-badge');
     const summaryText = document.getElementById('price-rec-summary');
     const detailsText = document.getElementById('price-rec-details');
     const bestDayText = document.getElementById('price-best-day');
     const savingsText = document.getElementById('price-savings');
+    const savingsLabel = document.getElementById('price-savings-label');
+    const distNote = document.getElementById('price-distance-note');
 
-    if (actionBadge) {
-      actionBadge.textContent = rec.action;
-      actionBadge.className = rec.action === 'BUY NOW' ? 'recommendation-action-pill pill-buy-now' : 'recommendation-action-pill pill-wait';
+    if (badge) {
+      badge.textContent = data.isLiveCarrierData ? 'LIVE GOOGLE FLIGHTS CURVE' : 'BENCHMARK FALLBACK';
     }
+    if (actionBadge) actionBadge.textContent = rec.action;
     if (summaryText) summaryText.textContent = rec.summary;
     if (detailsText) detailsText.textContent = rec.details;
-    if (bestDayText) bestDayText.textContent = rec.bestBookingDayOfWeek;
-    if (savingsText) savingsText.textContent = `₹${(rec.potentialSavings || 0).toLocaleString('en-IN')}`;
+    if (bestDayText) bestDayText.textContent = rec.bestBookingDayOfWeek || '—';
+    if (savingsLabel) {
+      savingsLabel.textContent = data.isLiveCarrierData ? 'Lowest Live Departure Fare (28d):' : 'Benchmark Fare:';
+    }
+    if (savingsText) savingsText.textContent = `₹${(data.lowestRecorded || data.currentPrice || 0).toLocaleString('en-IN')}`;
+    if (distNote) {
+      distNote.textContent = `${data.origin?.code || ''} ➔ ${data.destination?.code || ''} • ${(data.distanceKm || 0).toLocaleString('en-IN')} km`;
+    }
   }
 
   handleMouseMove(e) {
-    if (!this.data || !this.cssWidth) return;
+    if (!this.points.length || !this.cssWidth) return;
     const rect = this.canvas.getBoundingClientRect();
     const mouseX = e.clientX - rect.left;
-
-    const historyCount = this.data.history.length;
-    const forecastCount = this.data.forecast.length;
-    const totalPoints = historyCount + forecastCount;
-
-    const padLeft = 65;
-    const padRight = 30;
+    const padLeft = 70;
+    const padRight = 24;
     const graphWidth = this.cssWidth - padLeft - padRight;
-
     const relativeX = mouseX - padLeft;
+
     if (relativeX < 0 || relativeX > graphWidth) {
       this.hoverIndex = -1;
       this.render();
       return;
     }
 
-    const step = graphWidth / (totalPoints - 1);
-    const closestIdx = Math.round(relativeX / step);
-
-    if (closestIdx < historyCount) {
-      this.hoverIndex = closestIdx;
-      this.hoverType = 'history';
-    } else {
-      this.hoverIndex = closestIdx - historyCount;
-      this.hoverType = 'forecast';
-    }
-
+    const step = graphWidth / Math.max(1, this.points.length - 1);
+    this.hoverIndex = Math.max(0, Math.min(this.points.length - 1, Math.round(relativeX / step)));
     this.render();
   }
 
   render() {
-    if (!this.ctx || !this.data || !this.cssWidth) return;
+    if (!this.ctx || !this.points.length || !this.cssWidth) return;
 
     const ctx = this.ctx;
     const w = this.cssWidth;
     const h = this.cssHeight;
-
     ctx.clearRect(0, 0, w, h);
 
-    const padLeft = 75;
-    const padRight = 30;
-    const padTop = 35;
-    const padBottom = 45;
+    const pts = this.points;
+    const padLeft = 70;
+    const padRight = 24;
+    const padTop = 32;
+    const padBottom = 42;
     const graphW = w - padLeft - padRight;
     const graphH = h - padTop - padBottom;
 
-    const history = this.data.history;
-    const forecast = this.data.forecast;
-    const totalPoints = history.length + forecast.length;
+    const prices = pts.map((p) => p.price);
+    const minP = Math.min(...prices) * 0.94;
+    const maxP = Math.max(...prices) * 1.06;
 
-    let allPrices = [...history.map(d => d.price), ...forecast.map(d => d.projectedPrice)];
-    let minP = Math.min(...allPrices) * 0.92;
-    let maxP = Math.max(...allPrices) * 1.08;
+    const getY = (price) => padTop + graphH - ((price - minP) / (maxP - minP || 1)) * graphH;
+    const getX = (idx) => (pts.length === 1 ? padLeft + graphW / 2 : padLeft + (idx / (pts.length - 1)) * graphW);
 
-    const getY = (price) => padTop + graphH - ((price - minP) / (maxP - minP)) * graphH;
-    const getX = (idx) => padLeft + (idx / (totalPoints - 1)) * graphW;
-
-    // 1. Draw Grid Lines & INR Price Labels
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.05)';
+    // Grid lines
+    ctx.strokeStyle = '#e2e8f0';
     ctx.lineWidth = 1;
     ctx.fillStyle = '#64748b';
     ctx.font = '11px "JetBrains Mono", monospace';
     ctx.textAlign = 'right';
 
-    const gridRows = 4;
-    for (let i = 0; i <= gridRows; i++) {
-      const priceVal = Math.round(minP + (i / gridRows) * (maxP - minP));
-      const yPos = padTop + graphH - (i / gridRows) * graphH;
-
+    for (let i = 0; i <= 4; i++) {
+      const priceVal = Math.round(minP + (i / 4) * (maxP - minP));
+      const yPos = padTop + graphH - (i / 4) * graphH;
       ctx.beginPath();
       ctx.moveTo(padLeft, yPos);
       ctx.lineTo(w - padRight, yPos);
       ctx.stroke();
-
-      ctx.fillText(`₹${priceVal.toLocaleString('en-IN')}`, padLeft - 10, yPos + 4);
+      ctx.fillText(`₹${priceVal.toLocaleString('en-IN')}`, padLeft - 8, yPos + 4);
     }
 
-    // 2. Vertical Divider (Past vs Future)
-    const todayIndex = history.length - 1;
-    const todayX = getX(todayIndex);
+    // X-axis date labels (evenly spaced so combined history + forecast never overlaps)
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#64748b';
+    const labelStep = Math.max(1, Math.ceil(pts.length / 8));
+    pts.forEach((p, idx) => {
+      if (idx % labelStep === 0 || idx === pts.length - 1) {
+        ctx.fillText(p.dateStr, getX(idx), h - 14);
+      }
+    });
 
-    ctx.strokeStyle = 'rgba(0, 240, 255, 0.3)';
-    ctx.setLineDash([4, 4]);
-    ctx.beginPath();
-    ctx.moveTo(todayX, padTop);
-    ctx.lineTo(todayX, h - padBottom);
-    ctx.stroke();
-    ctx.setLineDash([]);
-
-    // Section Labels
+    const hasHistory = pts.some((p) => p.isHistory);
+    const hasFuture = pts.some((p) => !p.isHistory);
     ctx.textAlign = 'left';
-    ctx.fillStyle = 'rgba(0, 240, 255, 0.8)';
-    ctx.fillText('◀ PAST 45 DAYS (INDIAN FARE HISTORY)', padLeft + 10, padTop - 12);
-    ctx.textAlign = 'right';
-    ctx.fillStyle = 'rgba(0, 230, 118, 0.8)';
-    ctx.fillText('30-DAY AI FARE FORECAST ▶', w - padRight - 10, padTop - 12);
+    ctx.fillStyle = '#0062e3';
+    ctx.fillText(
+      this.data?.isLiveCarrierData
+        ? (hasHistory && hasFuture ? 'GOOGLE FLIGHTS 60-DAY HISTORY + NEXT 28-DAY LIVE FARES' : 'LIVE GOOGLE FLIGHTS FARES (NEXT 28 DAYS)')
+        : 'CORRIDOR FARE BENCHMARK',
+      padLeft + 4,
+      padTop - 10
+    );
 
-    // 3. Historical Price Area & Line
+    // Subtle divider between observed history and upcoming departure dates
+    if (hasHistory && hasFuture) {
+      const splitIdx = pts.findIndex((p) => !p.isHistory);
+      if (splitIdx > 0) {
+        const splitX = getX(splitIdx);
+        ctx.save();
+        ctx.setLineDash([4, 4]);
+        ctx.strokeStyle = '#94a3b8';
+        ctx.beginPath();
+        ctx.moveTo(splitX, padTop);
+        ctx.lineTo(splitX, h - padBottom);
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+
+    // Area + Line
     ctx.save();
     ctx.beginPath();
-    ctx.rect(padLeft, 0, (todayX - padLeft) * this.animationProgress, h);
+    ctx.rect(padLeft - 8, 0, (graphW + 16) * this.animationProgress, h);
     ctx.clip();
 
-    const areaGrad = ctx.createLinearGradient(0, padTop, 0, h - padBottom);
-    areaGrad.addColorStop(0, 'rgba(0, 240, 255, 0.25)');
-    areaGrad.addColorStop(1, 'rgba(0, 240, 255, 0.0)');
+    const grad = ctx.createLinearGradient(0, padTop, 0, h - padBottom);
+    grad.addColorStop(0, 'rgba(0, 98, 227, 0.22)');
+    grad.addColorStop(1, 'rgba(0, 98, 227, 0.0)');
 
-    ctx.fillStyle = areaGrad;
+    ctx.fillStyle = grad;
     ctx.beginPath();
-    ctx.moveTo(getX(0), getY(history[0].price));
-    for (let i = 1; i < history.length; i++) {
-      ctx.lineTo(getX(i), getY(history[i].price));
-    }
-    ctx.lineTo(todayX, h - padBottom);
+    ctx.moveTo(getX(0), getY(pts[0].price));
+    for (let i = 1; i < pts.length; i++) ctx.lineTo(getX(i), getY(pts[i].price));
+    ctx.lineTo(getX(pts.length - 1), h - padBottom);
     ctx.lineTo(getX(0), h - padBottom);
     ctx.closePath();
     ctx.fill();
 
-    ctx.strokeStyle = '#00f0ff';
+    ctx.strokeStyle = '#0062e3';
     ctx.lineWidth = 2.5;
-    ctx.shadowColor = '#00f0ff';
-    ctx.shadowBlur = 10;
     ctx.beginPath();
-    ctx.moveTo(getX(0), getY(history[0].price));
-    for (let i = 1; i < history.length; i++) {
-      ctx.lineTo(getX(i), getY(history[i].price));
-    }
+    ctx.moveTo(getX(0), getY(pts[0].price));
+    for (let i = 1; i < pts.length; i++) ctx.lineTo(getX(i), getY(pts[i].price));
     ctx.stroke();
+
+    // Data dots (highlight cheapest dip in emerald green, historical in slate)
+    pts.forEach((p, idx) => {
+      ctx.fillStyle = p.isDip ? '#059669' : (p.isHistory ? '#64748b' : '#0062e3');
+      ctx.beginPath();
+      ctx.arc(getX(idx), getY(p.price), p.isDip ? 5 : (pts.length > 35 ? 2.8 : 4), 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = pts.length > 35 ? 1 : 1.5;
+      ctx.stroke();
+    });
     ctx.restore();
 
-    // 4. Forecasted Future Line
-    ctx.save();
-    ctx.beginPath();
-    ctx.rect(todayX, 0, (w - todayX) * this.animationProgress, h);
-    ctx.clip();
+    if (this.hoverIndex !== -1 && pts[this.hoverIndex]) {
+      const p = pts[this.hoverIndex];
+      const ptX = getX(this.hoverIndex);
+      const ptY = getY(p.price);
 
-    ctx.strokeStyle = '#00e676';
-    ctx.lineWidth = 2;
-    ctx.setLineDash([5, 5]);
-    ctx.shadowColor = '#00e676';
-    ctx.shadowBlur = 8;
-    ctx.beginPath();
-    ctx.moveTo(todayX, getY(history[todayIndex].price));
-
-    for (let i = 0; i < forecast.length; i++) {
-      ctx.lineTo(getX(history.length + i), getY(forecast[i].projectedPrice));
-    }
-    ctx.stroke();
-    ctx.setLineDash([]);
-    ctx.restore();
-
-    // 5. Today Pulse Marker
-    const todayY = getY(history[todayIndex].price);
-    ctx.fillStyle = '#ffffff';
-    ctx.beginPath();
-    ctx.arc(todayX, todayY, 5, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.strokeStyle = '#00f0ff';
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.arc(todayX, todayY, 9, 0, Math.PI * 2);
-    ctx.stroke();
-
-    // 6. Hover Tooltip Crosshair Scrubbing
-    if (this.hoverIndex >= 0) {
-      let ptX, ptY, dateStr, priceStr, tagStr, color;
-
-      if (this.hoverType === 'history') {
-        const item = history[this.hoverIndex];
-        ptX = getX(this.hoverIndex);
-        ptY = getY(item.price);
-        dateStr = `${item.dateStr} (${item.dayOfWeek})`;
-        priceStr = `₹${item.price.toLocaleString('en-IN')}`;
-        tagStr = item.isToday ? 'TODAY' : (item.isBestDay ? '★ LOW DIP' : 'RECORDED FARE');
-        color = '#00f0ff';
-      } else {
-        const item = forecast[this.hoverIndex];
-        ptX = getX(history.length + this.hoverIndex);
-        ptY = getY(item.projectedPrice);
-        dateStr = `${item.dateStr} (${item.dayOfWeek})`;
-        priceStr = `~₹${item.projectedPrice.toLocaleString('en-IN')}`;
-        tagStr = item.isDip ? '★ PREDICTED DIP' : `CONFIDENCE: ${item.confidence}%`;
-        color = '#00e676';
-      }
-
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.4)';
-      ctx.lineWidth = 1;
-      ctx.setLineDash([2, 2]);
+      ctx.strokeStyle = '#94a3b8';
       ctx.beginPath();
       ctx.moveTo(ptX, padTop);
       ctx.lineTo(ptX, h - padBottom);
       ctx.stroke();
-      ctx.setLineDash([]);
 
-      ctx.fillStyle = color;
-      ctx.beginPath();
-      ctx.arc(ptX, ptY, 6, 0, Math.PI * 2);
-      ctx.fill();
+      const boxW = 185;
+      const boxH = p.nonstopPrice ? 66 : 50;
+      const boxX = Math.min(w - boxW - 8, Math.max(padLeft + 4, ptX - boxW / 2));
+      const boxY = Math.max(padTop + 6, ptY - boxH - 12);
+      ctx.fillStyle = '#05203c';
+      ctx.fillRect(boxX, boxY, boxW, boxH);
 
-      const tipW = 150;
-      const tipH = 56;
-      let tipX = ptX - tipW / 2;
-      let tipY = ptY - tipH - 12;
-
-      if (tipX < padLeft) tipX = padLeft;
-      if (tipX + tipW > w - padRight) tipX = w - padRight - tipW;
-      if (tipY < padTop) tipY = ptY + 12;
-
-      ctx.fillStyle = 'rgba(8, 13, 26, 0.95)';
-      ctx.strokeStyle = color;
-      ctx.lineWidth = 1;
-      ctx.beginPath();
-      ctx.roundRect(tipX, tipY, tipW, tipH, 8);
-      ctx.fill();
-      ctx.stroke();
-
-      ctx.fillStyle = '#fff';
-      ctx.font = 'bold 12px "Outfit", sans-serif';
-      ctx.textAlign = 'center';
-      ctx.fillText(dateStr, tipX + tipW / 2, tipY + 18);
-
-      ctx.fillStyle = color;
-      ctx.font = 'bold 15px "JetBrains Mono", monospace';
-      ctx.fillText(priceStr, tipX + tipW / 2, tipY + 36);
-
-      ctx.fillStyle = '#94a3b8';
-      ctx.font = '9px "JetBrains Mono", monospace';
-      ctx.fillText(tagStr, tipX + tipW / 2, tipY + 50);
+      ctx.textAlign = 'left';
+      ctx.fillStyle = '#cbd5e1';
+      ctx.font = '10.5px "JetBrains Mono", monospace';
+      ctx.fillText(`${p.dayOfWeek}, ${p.dateStr}${p.isHistory ? ' (Hist)' : ''}`, boxX + 8, boxY + 18);
+      ctx.fillStyle = '#ffffff';
+      ctx.font = 'bold 14px "JetBrains Mono", monospace';
+      ctx.fillText(`₹${p.price.toLocaleString('en-IN')}`, boxX + 8, boxY + 38);
+      if (p.nonstopPrice) {
+        ctx.fillStyle = '#34d399';
+        ctx.font = '10.5px "JetBrains Mono", monospace';
+        ctx.fillText(`Nonstop: ₹${p.nonstopPrice.toLocaleString('en-IN')}`, boxX + 8, boxY + 55);
+      }
     }
   }
 }

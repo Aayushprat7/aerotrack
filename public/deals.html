@@ -3,111 +3,67 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>AeroTrack — Smart Recommendations & Verified Deals Hub</title>
+  <title>AeroTrack — Official Special Fares & Live Highlights</title>
 
-  <!-- Google Fonts -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&family=Outfit:wght@400;500;600;700;800&family=Rajdhani:wght@600;700&display=swap" rel="stylesheet">
-
-  <!-- AeroTrack Apple Spatial Stylesheet -->
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="css/style.css" />
 </head>
-<body>
+<body class="scrollable-page theme-travel">
 
-  <!-- ========================================================================
-       Apple-Style Floating Navigation Dock
-       ======================================================================== -->
-  <nav class="apple-nav-dock">
-    <a href="index.html" class="dock-brand">
-      <span class="dock-brand-logo">✈️</span>
-      <span class="dock-brand-text">AEROTRACK</span>
-    </a>
+  <header class="travel-header">
+    <div class="travel-header-inner">
+      <a href="index.html" class="travel-brand">
+        <span class="travel-brand-mark" aria-hidden="true">✈</span>
+        <span>AeroTrack</span>
+      </a>
 
-    <div class="dock-links">
-      <a href="index.html" class="dock-link" data-page="radar">
-        <span>Radar Cockpit</span>
-        <span class="dock-key-hint">1</span>
-      </a>
-      <a href="flights.html" class="dock-link" data-page="flights">
-        <span>Flight Roster</span>
-        <span class="dock-key-hint">2</span>
-      </a>
-      <a href="prices.html" class="dock-link" data-page="prices">
-        <span>Price Intel</span>
-        <span class="dock-key-hint">3</span>
-      </a>
-      <a href="deals.html" class="dock-link active" data-page="deals">
-        <span>Deals & Picks</span>
-        <span class="dock-key-hint">4</span>
-      </a>
-      <a href="fleet.html" class="dock-link" data-page="fleet">
-        <span>Fleet Ops</span>
-        <span class="dock-key-hint">5</span>
-      </a>
-      <a href="report.html" class="dock-link nav-report-highlight" data-page="report" style="color: var(--cyan-primary);">
-        <span>📑 Project Report</span>
-        <span class="dock-key-hint">6</span>
-      </a>
+      <nav class="travel-nav" aria-label="Primary Navigation">
+        <a href="index.html">Live Radar</a>
+        <a href="flights.html">Flights</a>
+        <a href="prices.html">Price Intel</a>
+        <a href="deals.html" class="active">Special Fares</a>
+        <a href="fleet.html">Fleet & Watchlist</a>
+        <a href="report.html">Report</a>
+      </nav>
+
+      <div class="travel-live-pill">
+        <span id="fr24-airborne-count">SYNCING ADS-B...</span>
+      </div>
     </div>
+  </header>
 
-    <div class="dock-actions">
-      <div id="dock-tracked-count" style="font-family: var(--font-mono); font-size: 11px; color: var(--cyan-primary); padding: 0 6px;">
-        AIRBORNE
-      </div>
-      <button id="dock-audio-btn" class="dock-btn" title="Toggle Spatial Audio (Key: M)">
-        🔊 <span class="dock-key-hint">M</span>
-      </button>
-      <a href="flights.html" class="dock-btn dock-btn-cyan">
-        View Roster
-      </a>
+  <section class="travel-search-band" style="padding: 20px;">
+    <div class="travel-search-band-inner">
+      <h1 style="font-size: 24px; font-weight: 800; margin: 0;">Official Special Fares & Live Airspace Highlights</h1>
+      <p style="font-size: 13px; color: #cbd5e1; margin-top: 4px;">Official Indian airline concessions, DigiYatra fast-track utility, and live airborne records.</p>
     </div>
-  </nav>
+  </section>
 
-  <!-- ========================================================================
-       Main Content Container
-       ======================================================================== -->
-  <main class="page-container">
-
-    <!-- Hero Header -->
-    <header class="page-hero">
-      <div class="hero-tag">AI-SCORED RECOMMENDATIONS • VERIFIED PROMOS</div>
-      <h1 class="hero-title">Smart Picks & Deals Hub</h1>
-      <p class="hero-subtitle">
-        Our multi-factor recommendation engine balances Price (40%), Convenience (35%), and Duration (25%). Apply verified promotional discounts with a single click.
-      </p>
-    </header>
-
-    <!-- Section 1: AI Recommendation Spotlight Cards -->
-    <section style="margin-bottom: 40px;">
-      <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px;">
-        <h2 style="font-size: 20px; font-weight: 700; color: #fff;">AeroTrack Choice Recommendations</h2>
-        <span style="font-family: var(--font-mono); font-size: 11px; color: var(--text-dim);">CLICK ANY CARD TO TRACK IN RADAR</span>
+  <main class="travel-main">
+    <section style="margin-bottom: 32px;">
+      <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; flex-wrap: wrap; gap: 8px;">
+        <h2 style="font-size: 18px; font-weight: 700; color: #0f172a; margin: 0;">Live Airborne Highlights</h2>
+        <span style="font-size: 12px; color: #64748b;">Click any card to inspect on live radar</span>
       </div>
-
-      <div id="recommendations-grid" class="recommendations-spotlight-grid">
-        <!-- Dynamically rendered recommendation cards -->
-      </div>
+      <div id="recommendations-grid" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px;"></div>
     </section>
 
-    <!-- Section 2: Verified Airline Deals & Coupons -->
     <section>
-      <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px;">
-        <div>
-          <h2 style="font-size: 20px; font-weight: 700; color: #fff;">Verified Promotional Discounts</h2>
-          <p style="font-size: 13px; color: var(--text-muted); margin-top: 2px;">One-click redemption recalculates live fares across all domestic & international corridors.</p>
+      <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; flex-wrap: wrap; gap: 8px;">
+        <h2 style="font-size: 18px; font-weight: 700; color: #0f172a; margin: 0;">Official Airline Loyalty & DGCA Concessions</h2>
+        <div style="display: flex; gap: 6px; flex-wrap: wrap;">
+          <button type="button" class="mmt-fare-chip active" data-prog-cat="all" onclick="window.aeroApp.filterDealsCategory('all')">All Programs</button>
+          <button type="button" class="mmt-fare-chip" data-prog-cat="Concession" onclick="window.aeroApp.filterDealsCategory('Concession')">Concessions</button>
+          <button type="button" class="mmt-fare-chip" data-prog-cat="Loyalty" onclick="window.aeroApp.filterDealsCategory('Loyalty')">Loyalty</button>
+          <button type="button" class="mmt-fare-chip" data-prog-cat="Airport Utility" onclick="window.aeroApp.filterDealsCategory('Airport Utility')">Airport Fast-Track</button>
         </div>
-        <span style="font-family: var(--font-mono); font-size: 11px; color: var(--cyan-primary);">100% VERIFIED</span>
       </div>
-
-      <div id="deals-coupons-grid" class="deals-coupons-grid">
-        <!-- Dynamically populated coupon tiles -->
-      </div>
+      <div id="deals-coupons-grid" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); gap: 14px;"></div>
     </section>
   </main>
 
-  <!-- External & Module Scripts -->
-  <script src="js/audio-effects.js"></script>
   <script src="js/standalone-store.js"></script>
   <script src="js/app.js"></script>
 </body>

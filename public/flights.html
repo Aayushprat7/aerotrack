@@ -3,406 +3,267 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>AeroTrack — Flight Discovery, Skyscanner Search & Price Intelligence</title>
+  <title>AeroTrack — Flight Search & Corridor Intelligence</title>
 
-  <!-- Google Fonts -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&family=Outfit:wght@400;500;600;700;800&family=Rajdhani:wght@600;700;800&display=swap" rel="stylesheet">
-
-  <!-- AeroTrack Aerospace Design System -->
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="css/style.css" />
 </head>
-<body class="scrollable-page">
+<body class="scrollable-page theme-travel">
 
-  <!-- ========================================================================
-       TOP AEROSPACE COMMAND & NAVIGATION BAR
-       ======================================================================== -->
-  <header class="fr24-header">
-    <a href="index.html" class="fr24-brand" style="text-decoration: none;">
-      <div class="fr24-brand-icon">✈️</div>
-      <div class="fr24-brand-text">AERO<span>TRACK</span></div>
-    </a>
+  <header class="travel-header">
+    <div class="travel-header-inner">
+      <a href="index.html" class="travel-brand">
+        <span class="travel-brand-mark" aria-hidden="true">✈</span>
+        <span>AeroTrack</span>
+      </a>
 
-    <!-- Integrated Search Input -->
-    <div class="fr24-search-box">
-      <span class="fr24-search-icon">🔍</span>
-      <input type="text" id="global-flight-search" class="fr24-search-input" placeholder="Search airline, flight, city (DEL, BOM, AI-804)..." />
-      <span class="fr24-search-hint">/</span>
-    </div>
+      <nav class="travel-nav" aria-label="Primary Navigation">
+        <a href="index.html">Live Radar</a>
+        <a href="flights.html" class="active">Flights</a>
+        <a href="prices.html">Price Intel</a>
+        <a href="deals.html">Special Fares</a>
+        <a href="fleet.html">Fleet & Watchlist</a>
+        <a href="report.html">Report</a>
+      </nav>
 
-    <!-- Main Navigation Tabs -->
-    <nav class="fr24-nav-tabs">
-      <a href="index.html" class="fr24-nav-btn" style="text-decoration: none;">
-        <span>🛰️ Radar</span>
-      </a>
-      <a href="flights.html" class="fr24-nav-btn active" style="text-decoration: none;">
-        <span>📋 Flights</span>
-      </a>
-      <a href="prices.html" class="fr24-nav-btn" style="text-decoration: none;">
-        <span>📈 Price AI</span>
-      </a>
-      <a href="deals.html" class="fr24-nav-btn" style="text-decoration: none;">
-        <span>🎁 Deals</span>
-      </a>
-      <a href="fleet.html" class="fr24-nav-btn" style="text-decoration: none;">
-        <span>⚙️ Fleet</span>
-      </a>
-      <a href="report.html" class="fr24-nav-btn nav-report-highlight" style="text-decoration: none;" title="Comprehensive Academic & Research Specifications Report for Project Head">
-        <span>📑 Project Report</span>
-      </a>
-    </nav>
-
-    <!-- Right Controls -->
-    <div class="fr24-controls">
-      <div id="fr24-airborne-ticker" class="fr24-status-ticker" title="Live ADS-B tracking via OpenSky Network">
-        <span style="color: var(--emerald-accent); font-size: 8px;">●</span> <span id="fr24-airborne-count">240 LIVE ADS-B</span>
+      <div class="travel-live-pill">
+        <span id="fr24-airborne-count">SYNCING ADS-B...</span>
       </div>
-      <button id="fr24-audio-toggle" class="fr24-icon-btn" title="Toggle Spatial Audio (M)">
-        🔊
-      </button>
-      <a href="deals.html" class="btn-fr24-primary" style="text-decoration: none; padding: 6px 14px; font-size: 12px;">
-        Explore Deals
-      </a>
     </div>
   </header>
 
-  <!-- ========================================================================
-       MAIN FLIGHT SEARCH CONTAINER
-       ======================================================================== -->
-  <main class="page-container">
-
-    <!-- 1. SKYSCANNER FIRST INTERFACE: HERO SEARCH CONSOLE -->
-    <section class="skyscanner-hero" id="skyscanner-search-section">
-      <div class="skyscanner-hero-badge">
-        <span>⚡ AEROTRACK • SKYSCANNER-GRADE FLIGHT DISCOVERY & RADAR TELEMETRY</span>
-      </div>
-      <h1 class="skyscanner-hero-title">Where will you fly next?</h1>
-      <p class="skyscanner-hero-subtitle">
-        Search live commercial corridors across India and global gateways. Transparent convenience scoring balances direct timing, DigiYatra fast-track privileges, and predictive AI price forecasts.
-      </p>
-
-      <!-- Trip Type Selector -->
-      <div class="trip-type-row">
-        <button type="button" class="trip-type-pill active" id="pill-trip-oneway" onclick="window.aeroApp.setTripType('oneway')">
-          <span>●</span> One way
-        </button>
-        <button type="button" class="trip-type-pill" id="pill-trip-round" onclick="window.aeroApp.setTripType('round')">
-          <span>○</span> Round trip
-        </button>
-        <span style="font-size: 11px; font-family: var(--font-mono); color: var(--emerald-accent); margin-left: 8px;">
-          ✓ Live Transponder Verified
+  <!-- Skyscanner + MakeMyTrip Deep Navy Search Band -->
+  <section class="travel-search-band" id="skyscanner-search-section">
+    <div class="travel-search-band-inner">
+      <div class="travel-trip-row">
+        <button type="button" class="travel-trip-btn active" id="pill-trip-oneway" onclick="window.aeroApp.setTripType('oneway')">One Way</button>
+        <button type="button" class="travel-trip-btn" id="pill-trip-round" onclick="window.aeroApp.setTripType('round')">Round Trip</button>
+        <span style="font-size: 12.5px; color: #94a3b8; margin-left: auto;">
+          Live ADS-B + Airport METAR Weather + Direct OTA Comparison
         </span>
       </div>
 
-      <!-- Main Search Card -->
-      <form class="skyscanner-search-box" id="skyscanner-search-form">
-        <div class="skyscanner-inputs-grid">
-          
-          <!-- Origin Input -->
-          <div class="search-field-group">
-            <span class="field-label">From (Departure)</span>
-            <div class="field-input-wrapper">
-              <span class="field-iata-tag" id="iata-badge-origin">DEL</span>
-              <select id="search-origin" class="field-native-input" required>
-                <option value="DEL" selected>New Delhi (DEL) — Indira Gandhi Intl</option>
-                <option value="BOM">Mumbai (BOM) — Chhatrapati Shivaji</option>
-                <option value="BLR">Bengaluru (BLR) — Kempegowda Intl</option>
-                <option value="HYD">Hyderabad (HYD) — Rajiv Gandhi Intl</option>
-                <option value="MAA">Chennai (MAA) — Chennai International</option>
-                <option value="CCU">Kolkata (CCU) — Netaji Subhash Chandra</option>
-                <option value="GOI">Goa (GOI) — Dabolim / Mopa</option>
-                <option value="DXB">Dubai (DXB) — Dubai International</option>
-                <option value="LHR">London (LHR) — Heathrow Airport</option>
-                <option value="JFK">New York (JFK) — John F. Kennedy</option>
-                <option value="SIN">Singapore (SIN) — Changi International</option>
-              </select>
-            </div>
+      <form class="travel-search-card" id="skyscanner-search-form">
+        <div class="travel-inputs-grid">
+          <div class="travel-field">
+            <label for="search-origin">From</label>
+            <select id="search-origin" class="travel-input" required>
+              <option value="HYD">Hyderabad (HYD)</option>
+              <option value="DEL" selected>New Delhi (DEL)</option>
+              <option value="BOM">Mumbai (BOM)</option>
+              <option value="BLR">Bengaluru (BLR)</option>
+              <option value="MAA">Chennai (MAA)</option>
+              <option value="CCU">Kolkata (CCU)</option>
+              <option value="COK">Kochi (COK)</option>
+              <option value="GOI">Goa Dabolim (GOI)</option>
+              <option value="GOX">Goa Mopa (GOX)</option>
+              <option value="AMD">Ahmedabad (AMD)</option>
+              <option value="PNQ">Pune (PNQ)</option>
+              <option value="JAI">Jaipur (JAI)</option>
+              <option value="SXR">Srinagar (SXR)</option>
+              <option value="GAU">Guwahati (GAU)</option>
+              <option value="LKO">Lucknow (LKO)</option>
+              <option value="IXC">Chandigarh (IXC)</option>
+              <option value="ATQ">Amritsar (ATQ)</option>
+              <option value="DXB">Dubai (DXB)</option>
+              <option value="DOH">Doha (DOH)</option>
+              <option value="SIN">Singapore (SIN)</option>
+              <option value="BKK">Bangkok (BKK)</option>
+              <option value="LHR">London (LHR)</option>
+              <option value="JFK">New York (JFK)</option>
+              <option value="SFO">San Francisco (SFO)</option>
+            </select>
           </div>
 
-          <!-- Swap Route Button -->
-          <button type="button" class="route-swap-btn" id="btn-swap-route" title="Swap Origin and Destination" onclick="window.aeroApp.swapOriginDestination()">
-            ⇄
-          </button>
+          <button type="button" class="travel-swap-btn" aria-label="Swap origin and destination" onclick="window.aeroApp.swapOriginDestination()">⇄</button>
 
-          <!-- Destination Input -->
-          <div class="search-field-group">
-            <span class="field-label">To (Destination)</span>
-            <div class="field-input-wrapper">
-              <span class="field-iata-tag" id="iata-badge-dest">BOM</span>
-              <select id="search-destination" class="field-native-input" required>
-                <option value="BOM" selected>Mumbai (BOM) — Chhatrapati Shivaji</option>
-                <option value="DEL">New Delhi (DEL) — Indira Gandhi Intl</option>
-                <option value="BLR">Bengaluru (BLR) — Kempegowda Intl</option>
-                <option value="HYD">Hyderabad (HYD) — Rajiv Gandhi Intl</option>
-                <option value="GOI">Goa (GOI) — Dabolim / Mopa</option>
-                <option value="MAA">Chennai (MAA) — Chennai International</option>
-                <option value="CCU">Kolkata (CCU) — Netaji Subhash Chandra</option>
-                <option value="DXB">Dubai (DXB) — Dubai International</option>
-                <option value="LHR">London (LHR) — Heathrow Airport</option>
-                <option value="JFK">New York (JFK) — John F. Kennedy</option>
-                <option value="SIN">Singapore (SIN) — Changi International</option>
-              </select>
-            </div>
+          <div class="travel-field">
+            <label for="search-destination">To</label>
+            <select id="search-destination" class="travel-input" required>
+              <option value="BOM" selected>Mumbai (BOM)</option>
+              <option value="DEL">New Delhi (DEL)</option>
+              <option value="HYD">Hyderabad (HYD)</option>
+              <option value="BLR">Bengaluru (BLR)</option>
+              <option value="MAA">Chennai (MAA)</option>
+              <option value="CCU">Kolkata (CCU)</option>
+              <option value="COK">Kochi (COK)</option>
+              <option value="GOI">Goa Dabolim (GOI)</option>
+              <option value="GOX">Goa Mopa (GOX)</option>
+              <option value="AMD">Ahmedabad (AMD)</option>
+              <option value="PNQ">Pune (PNQ)</option>
+              <option value="JAI">Jaipur (JAI)</option>
+              <option value="SXR">Srinagar (SXR)</option>
+              <option value="GAU">Guwahati (GAU)</option>
+              <option value="LKO">Lucknow (LKO)</option>
+              <option value="IXC">Chandigarh (IXC)</option>
+              <option value="ATQ">Amritsar (ATQ)</option>
+              <option value="DXB">Dubai (DXB)</option>
+              <option value="DOH">Doha (DOH)</option>
+              <option value="SIN">Singapore (SIN)</option>
+              <option value="BKK">Bangkok (BKK)</option>
+              <option value="LHR">London (LHR)</option>
+              <option value="JFK">New York (JFK)</option>
+              <option value="SFO">San Francisco (SFO)</option>
+            </select>
           </div>
 
-          <!-- Depart Date -->
-          <div class="search-field-group">
-            <span class="field-label">Depart Date</span>
-            <div class="field-input-wrapper">
-              <input type="date" id="search-date-depart" class="field-native-input" required />
-            </div>
+          <div class="travel-field">
+            <label for="search-date-depart">Depart</label>
+            <input type="date" id="search-date-depart" class="travel-input" required />
           </div>
 
-          <!-- Return Date (Optional) -->
-          <div class="search-field-group" id="group-date-return" style="opacity: 0.5;">
-            <span class="field-label">Return Date</span>
-            <div class="field-input-wrapper">
-              <input type="date" id="search-date-return" class="field-native-input" disabled />
-            </div>
+          <div class="travel-field" id="group-date-return" style="opacity: 0.45;">
+            <label for="search-date-return">Return</label>
+            <input type="date" id="search-date-return" class="travel-input" disabled />
           </div>
 
-          <!-- Travelers & Class -->
-          <div class="search-field-group">
-            <span class="field-label">Cabin & Travelers</span>
-            <div class="field-input-wrapper">
-              <select id="search-cabin-class" class="field-native-input">
-                <option value="1-economy">1 Adult, Economy</option>
-                <option value="2-economy">2 Adults, Economy</option>
-                <option value="1-business">1 Adult, Business Class</option>
-                <option value="family">Family (2 Adults, 2 Children)</option>
-              </select>
-            </div>
+          <div class="travel-field">
+            <label for="search-cabin-class">Travellers & Class</label>
+            <select id="search-cabin-class" class="travel-input">
+              <option value="1-economy">1 Adult, Economy</option>
+              <option value="2-economy">2 Adults, Economy</option>
+              <option value="1-business">1 Adult, Business</option>
+              <option value="2-business">2 Adults, Business</option>
+            </select>
           </div>
 
+          <button type="submit" class="travel-search-submit">Search</button>
         </div>
 
-        <!-- Search Actions Bottom Bar -->
-        <div class="search-actions-bar">
-          <label class="direct-flights-toggle">
-            <input type="checkbox" id="search-direct-only" checked />
-            <span>Direct non-stop flights only</span>
-          </label>
-
-          <button type="submit" class="btn-skyscanner-search">
-            <span>Search Flights</span>
-            <span>➔</span>
-          </button>
+        <!-- MakeMyTrip Fare Type Pills -->
+        <div class="mmt-fare-type-row">
+          <span style="font-size: 11px; font-weight: 700; color: #64748b; text-transform: uppercase;">Fare Type:</span>
+          <button type="button" class="mmt-fare-chip active" data-fare="regular" onclick="window.aeroApp.setFareType('regular')">Regular</button>
+          <button type="button" class="mmt-fare-chip" data-fare="student" onclick="window.aeroApp.setFareType('student')">Student</button>
+          <button type="button" class="mmt-fare-chip" data-fare="armed_forces" onclick="window.aeroApp.setFareType('armed_forces')">Armed Forces</button>
+          <button type="button" class="mmt-fare-chip" data-fare="senior" onclick="window.aeroApp.setFareType('senior')">Senior Citizen</button>
         </div>
       </form>
+    </div>
+  </section>
 
-      <!-- Popular Corridor Quick Pills -->
-      <div class="popular-corridors-bar">
-        <span style="font-size: 11px; font-family: var(--font-mono); color: #64748b; text-transform: uppercase;">Trending Routes:</span>
-        <button class="popular-corridor-pill" onclick="window.aeroApp.quickSelectCorridor('DEL', 'BOM')">DEL ➔ BOM (Mumbai)</button>
-        <button class="popular-corridor-pill" onclick="window.aeroApp.quickSelectCorridor('BLR', 'DEL')">BLR ➔ DEL (Delhi)</button>
-        <button class="popular-corridor-pill" onclick="window.aeroApp.quickSelectCorridor('DEL', 'DXB')">DEL ➔ DXB (Dubai)</button>
-        <button class="popular-corridor-pill" onclick="window.aeroApp.quickSelectCorridor('BOM', 'GOI')">BOM ➔ GOI (Goa)</button>
-        <button class="popular-corridor-pill" onclick="window.aeroApp.quickSelectCorridor('DEL', 'LHR')">DEL ➔ LHR (London)</button>
-        <button class="popular-corridor-pill" onclick="window.aeroApp.quickSelectCorridor('HYD', 'BLR')">HYD ➔ BLR (Bengaluru)</button>
-      </div>
-    </section>
+  <main class="travel-main">
 
-    <!-- 2. DESKTOP SCREEN BOARDING TIME HUD WIDGET -->
-    <!-- Prominently displayed on desktop screens for high-volume travelers -->
-    <aside class="desktop-boarding-hud" id="desktop-boarding-hud">
-      <div class="boarding-hud-flight-meta">
-        <div class="boarding-hud-icon">🛫</div>
-        <div>
-          <div style="font-size: 10px; font-family: var(--font-mono); color: var(--cyan-primary); text-transform: uppercase;">ACTIVE BOARDING RADAR</div>
-          <div class="boarding-hud-flight-no" id="desktop-hud-flight-num">6E-2041</div>
-          <div class="boarding-hud-corridor" id="desktop-hud-corridor">DEL ➔ BOM • Terminal T2 • Gate 24B</div>
-        </div>
-      </div>
+    <!-- 7-Day Date Carousel (MakeMyTrip style) -->
+    <div id="mmt-date-strip" class="mmt-date-strip"></div>
 
-      <!-- Center Clock with Live Countdown -->
-      <div class="boarding-hud-center-clock">
-        <div class="boarding-hud-label">ESTIMATED BOARDING COMMENCEMENT</div>
-        <div class="boarding-hud-time" id="desktop-hud-boarding-time">06:15 AM IST</div>
-        <div class="boarding-countdown-pill" id="desktop-hud-countdown">
-          <span>⏱</span> <span id="desktop-hud-countdown-text">Boarding starts in 42m 15s</span>
-        </div>
-      </div>
-
-      <!-- Multi-Stage Boarding Stepper -->
-      <div class="boarding-hud-stepper">
-        <div class="stepper-step completed">
-          <div class="stepper-dot"></div>
-          <span class="stepper-text">Check-in</span>
-        </div>
-        <div class="stepper-line filled"></div>
-        <div class="stepper-step completed">
-          <div class="stepper-dot"></div>
-          <span class="stepper-text">Security</span>
-        </div>
-        <div class="stepper-line filled"></div>
-        <div class="stepper-step active">
-          <div class="stepper-dot"></div>
-          <span class="stepper-text">Boarding</span>
-        </div>
-        <div class="stepper-line"></div>
-        <div class="stepper-step">
-          <div class="stepper-dot"></div>
-          <span class="stepper-text">Gate Close</span>
-        </div>
-      </div>
-
-      <!-- Action Button -->
+    <!-- Route Heading, Main Head Price & Direct OTA Comparison Bar -->
+    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; flex-wrap: wrap; gap: 12px;">
       <div>
-        <button class="btn-fr24-primary" onclick="window.aeroApp.openSelectedBoardingPass()" style="padding: 8px 16px; font-size: 12px;">
-          View Pass
-        </button>
-      </div>
-    </aside>
-
-    <!-- 3. SKYSCANNER SEARCH RESULTS VIEW (Visible after search / route selection) -->
-    <section id="skyscanner-results-view">
-      
-      <!-- Search Summary Bar -->
-      <div class="search-summary-banner">
-        <div>
-          <div class="summary-route-text" id="summary-route-text">New Delhi (DEL) ➔ Mumbai (BOM)</div>
-          <div class="summary-meta-text" id="summary-meta-text">Tomorrow • 1 Adult • Economy Class • Non-Stop Priority</div>
+        <div style="display: flex; align-items: center; gap: 12px; flex-wrap: wrap;">
+          <h1 id="summary-route-text" style="font-size: 22px; font-weight: 800; color: #0f172a; margin: 0;">Flights from New Delhi to Mumbai</h1>
+          <span id="summary-head-price" style="font-family: 'JetBrains Mono', monospace; font-size: 14px; font-weight: 800; color: #059669; background: #ecfdf5; border: 1px solid #a7f3d0; padding: 4px 12px; border-radius: 999px;">—</span>
         </div>
-        <div style="display: flex; align-items: center; gap: 10px;">
-          <span id="results-count-badge" style="font-family: var(--font-mono); font-size: 12px; color: var(--cyan-primary); background: rgba(0,240,255,0.1); padding: 4px 10px; border-radius: 6px;">
-            12 Flights Found
-          </span>
-          <button type="button" class="btn-modify-search" onclick="window.aeroApp.viewCorridorOnRadar()" style="border-color: rgba(0,240,255,0.4); color: var(--cyan-primary);">
-            🛰️ View on Radar
-          </button>
-          <button type="button" class="btn-modify-search" onclick="window.aeroApp.toggleSearchHero()">
-            ✏️ Modify Search
-          </button>
-        </div>
+        <div id="summary-meta-text" style="font-size: 13px; color: #475569; margin-top: 4px;">Loading corridor metrics...</div>
       </div>
 
-      <!-- 7-Day Dynamic Fare Carousel Strip (Skyscanner Signature Feature) -->
-      <div class="fare-date-strip-container">
-        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; padding: 0 4px;">
-          <span style="font-size: 11px; font-family: var(--font-mono); color: #94a3b8; text-transform: uppercase;">
-            📅 7-DAY PRICE MATRIX — DYNAMIC RUPEE FORECAST
-          </span>
-          <span style="font-size: 11px; font-family: var(--font-mono); color: var(--emerald-accent);">
-            ● Best Fare Highlighted
-          </span>
-        </div>
-        <div class="fare-date-strip" id="fare-date-strip">
-          <!-- Populated dynamically with 7 day pills around selected date -->
-        </div>
+      <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+        <span style="font-size: 11.5px; font-weight: 700; color: #475569;">Live Fares On:</span>
+        <div id="ota-links-container" style="display: flex; gap: 6px; flex-wrap: wrap;"></div>
       </div>
+    </div>
 
-      <!-- Skyscanner Value Sort Tabs: Cheapest, Best, Fastest -->
-      <div class="skyscanner-sort-tabs">
-        <div class="sort-tab-card active" id="tab-sort-cheapest" onclick="window.aeroApp.setSortTab('cheapest')">
-          <div>
-            <div class="sort-tab-title">🏷️ CHEAPEST</div>
-            <div class="sort-tab-sub">Lowest ticket fare across carriers</div>
+    <div class="travel-results-grid">
+
+      <!-- Left Filter & Live Weather Sidebar -->
+      <aside style="display: flex; flex-direction: column; gap: 14px;">
+        <!-- Live Airport METAR Weather Card -->
+        <div class="travel-card" style="padding: 16px;">
+          <div style="font-size: 13px; font-weight: 700; color: #0f172a; margin-bottom: 10px;">Live Airport Weather (METAR)</div>
+          <div id="search-weather-box" style="font-size: 12px; color: #475569; display: flex; flex-direction: column; gap: 8px;">
+            Syncing airport observations...
           </div>
-          <div class="sort-tab-metric" id="tab-metric-cheapest">₹4,150</div>
         </div>
 
-        <div class="sort-tab-card" id="tab-sort-best" onclick="window.aeroApp.setSortTab('best')">
-          <div>
-            <div class="sort-tab-title">⭐ BEST / RECOMMENDED</div>
-            <div class="sort-tab-sub">Optimal convenience, speed & price</div>
-          </div>
-          <div class="sort-tab-metric" id="tab-metric-best" style="color: var(--cyan-primary);">94 Score</div>
-        </div>
+        <!-- Popular Filters -->
+        <div class="travel-card" style="padding: 16px;">
+          <div style="font-size: 13px; font-weight: 700; color: #0f172a; margin-bottom: 12px;">Filter Flights</div>
 
-        <div class="sort-tab-card" id="tab-sort-fastest" onclick="window.aeroApp.setSortTab('fastest')">
-          <div>
-            <div class="sort-tab-title">⚡ FASTEST</div>
-            <div class="sort-tab-sub">Shortest non-stop corridor time</div>
-          </div>
-          <div class="sort-tab-metric" id="tab-metric-fastest" style="color: var(--fr24-yellow);">2h 10m</div>
-        </div>
-      </div>
-
-      <!-- Two-Column Results Layout: Sidebar Filters + Flight Cards -->
-      <div class="skyscanner-results-layout">
-        
-        <!-- Left Filter Sidebar -->
-        <aside class="skyscanner-filters-sidebar">
-          
-          <!-- Filter: Stops -->
-          <div class="sidebar-section">
-            <div class="sidebar-title">Flight Stops</div>
-            <select id="roster-stops" class="fr24-search-input" style="width: 100%; padding: 8px 12px; cursor: pointer;">
-              <option value="all">Any Stops</option>
-              <option value="0" selected>Direct Non-Stop Only</option>
-              <option value="1">1 Stop Transit</option>
+          <div style="margin-bottom: 12px;">
+            <label for="filter-stops-select" style="display:block; font-size:12px; font-weight:600; color:#334155; margin-bottom:4px;">Stops</label>
+            <select id="filter-stops-select" class="travel-input" style="height:36px;" onchange="window.aeroApp.onTravelFilterChange()">
+              <option value="all" selected>All Flights (Nonstop & Stops)</option>
+              <option value="0">Nonstop Only</option>
+              <option value="1">1 Stop Max</option>
             </select>
           </div>
 
-          <!-- Filter: Departure Time -->
-          <div class="sidebar-section">
-            <div class="sidebar-title">Departure Time Window</div>
-            <select id="roster-time" class="fr24-search-input" style="width: 100%; padding: 8px 12px; cursor: pointer;">
-              <option value="all">Any Departure Time</option>
-              <option value="morning">Morning (05:00 - 12:00)</option>
-              <option value="afternoon">Afternoon (12:00 - 17:00)</option>
-              <option value="evening">Evening (17:00 - 22:00)</option>
-              <option value="night">Night / Red-Eye (22:00 - 05:00)</option>
+          <div style="margin-bottom: 12px;">
+            <label for="filter-time-select" style="display:block; font-size:12px; font-weight:600; color:#334155; margin-bottom:4px;">Departure Time</label>
+            <select id="filter-time-select" class="travel-input" style="height:36px;" onchange="window.aeroApp.onTravelFilterChange()">
+              <option value="all" selected>Any Time</option>
+              <option value="morning">Morning (05:00 – 11:59)</option>
+              <option value="afternoon">Afternoon (12:00 – 16:59)</option>
+              <option value="evening">Evening (17:00 – 21:59)</option>
+              <option value="night">Night / Red-Eye (22:00 – 04:59)</option>
             </select>
           </div>
 
-          <!-- Filter: Convenience Slider -->
-          <div class="sidebar-section">
-            <div style="display: flex; justify-content: space-between; margin-bottom: 6px;">
-              <span class="sidebar-title" style="margin-bottom: 0;">Min Convenience:</span>
-              <span id="roster-conv-val" style="color: var(--cyan-primary); font-family: var(--font-mono); font-weight: 700;">70%+</span>
-            </div>
-            <input type="range" id="roster-conv-slider" min="50" max="98" value="70" step="2" style="width: 100%; accent-color: var(--cyan-primary); cursor: pointer;" />
+          <div style="margin-bottom: 14px;">
+            <label for="filter-min-conv" style="display: flex; justify-content: space-between; font-size: 12px; font-weight: 600; color: #334155; margin-bottom: 6px;">
+              <span>Min Convenience Index</span>
+              <span id="filter-conv-label" style="color: #0062e3; font-family: 'JetBrains Mono', monospace;">All (0+)</span>
+            </label>
+            <input type="range" id="filter-min-conv" min="0" max="98" value="0" style="width: 100%; accent-color: #0062e3;" oninput="window.aeroApp.onTravelFilterChange()" />
           </div>
 
-          <!-- Filter: Amenities -->
-          <div class="sidebar-section">
-            <div class="sidebar-title">Aviation Amenities</div>
-            <div style="display: flex; flex-direction: column; gap: 8px;">
-              <button type="button" id="btn-amenity-digiyatra" class="layer-btn" style="text-align: left; padding: 6px 12px;">
-                ⚡ DigiYatra Fast-Track
-              </button>
-              <button type="button" id="btn-amenity-wifi" class="layer-btn" style="text-align: left; padding: 6px 12px;">
-                📶 In-Flight High-Speed Wi-Fi
-              </button>
-              <button type="button" id="btn-amenity-legroom" class="layer-btn" style="text-align: left; padding: 6px 12px;">
-                💺 Extra Legroom Seat
-              </button>
-            </div>
-          </div>
+          <label style="display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: #334155; margin-bottom: 8px; cursor: pointer;">
+            <input type="checkbox" id="filter-digiyatra-only" onchange="window.aeroApp.onTravelFilterChange()" />
+            <span>DigiYatra Fast-Track Supported</span>
+          </label>
 
-          <!-- Reset Button -->
-          <button type="button" class="btn-fr24-ghost" style="width: 100%;" onclick="window.aeroApp.resetRosterFilters()">
-            ↺ Reset All Filters
+          <div id="filter-airlines-list" style="margin-top: 12px; padding-top: 12px; border-top: 1px solid #e2e8f0; display: flex; flex-direction: column; gap: 6px;"></div>
+
+          <button type="button" class="sky-btn-outline" style="width: 100%; margin-top: 12px;" onclick="window.aeroApp.resetSearchFilters()">Reset Filters</button>
+        </div>
+
+        <!-- DGCA Boarding Window Calculator -->
+        <div class="travel-card" style="padding: 16px;">
+          <div style="font-size: 13px; font-weight: 700; color: #0f172a; margin-bottom: 6px;">DGCA Boarding Calculator</div>
+          <p style="font-size: 11.5px; color: #64748b; margin-bottom: 10px;">Enter your scheduled departure time to view exact airport cutoff windows.</p>
+          <label for="boarding-calc-dep-time" style="font-size: 11px; font-weight: 600; color: #475569; display: block; margin-bottom: 4px;">Departure Time (IST)</label>
+          <input type="time" id="boarding-calc-dep-time" value="09:00" class="travel-input" style="height: 36px; margin-bottom: 10px;" onchange="window.aeroApp.recalcBoardingPolicy()" />
+          <div id="desktop-hud-countdown-text" style="font-size: 12px; font-weight: 600; color: #05203c; background: #eff6ff; padding: 10px; border-radius: 8px; line-height: 1.5;"></div>
+        </div>
+      </aside>
+
+      <!-- Main Results Column -->
+      <section>
+        <!-- Skyscanner Value Sort Tabs -->
+        <div class="sky-sort-tabs">
+          <button type="button" class="sky-sort-tab" id="sort-tab-best" onclick="window.aeroApp.setTravelSort('best')">
+            <div class="sky-sort-tab-label">Best Overall</div>
+            <div class="sky-sort-tab-val" id="sort-val-best">—</div>
           </button>
-        </aside>
+          <button type="button" class="sky-sort-tab active" id="sort-tab-cheapest" onclick="window.aeroApp.setTravelSort('cheapest')">
+            <div class="sky-sort-tab-label">Cheapest</div>
+            <div class="sky-sort-tab-val" id="sort-val-cheapest">—</div>
+          </button>
+          <button type="button" class="sky-sort-tab" id="sort-tab-fastest" onclick="window.aeroApp.setTravelSort('fastest')">
+            <div class="sky-sort-tab-label">Fastest</div>
+            <div class="sky-sort-tab-val" id="sort-val-fastest">—</div>
+          </button>
+        </div>
 
-        <!-- Right Main Column: Flight Cards Grid -->
-        <section class="skyscanner-cards-container" id="roster-cards-container">
-          <!-- Populated dynamically by AeroApp.renderSkyscannerFlightCards() -->
-        </section>
+        <!-- Round Trip Leg Switcher (Visible only for Round Trip) -->
+        <div id="round-trip-leg-bar" style="display:none; margin-bottom: 12px; gap: 8px; align-items: center;">
+          <button type="button" class="mmt-fare-chip active" id="btn-leg-outbound" onclick="window.aeroApp.setActiveTripLeg('outbound')">Outbound Flights</button>
+          <button type="button" class="mmt-fare-chip" id="btn-leg-return" onclick="window.aeroApp.setActiveTripLeg('return')">Return Flights</button>
+          <span id="round-trip-leg-note" style="font-size: 12px; color: #475569;"></span>
+        </div>
 
-      </div>
-    </section>
+        <!-- Live Airborne Flights on This Corridor -->
+        <div id="live-corridor-adsb-section" style="margin-bottom: 16px;"></div>
 
+        <!-- Real Flight Results Matrix -->
+        <div id="roster-cards-container"></div>
+      </section>
+
+    </div>
   </main>
 
-  <!-- ========================================================================
-       DIGITAL BOARDING PASS MODAL
-       ======================================================================== -->
-  <div id="modal-boarding-pass" class="cyber-modal-backdrop">
-    <div class="cyber-modal-window" style="max-width: 680px;">
-      <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px;">
-        <span style="font-family: var(--font-display); font-size: 20px; font-weight: 700; color: #fff;">DGCA ELECTRONIC BOARDING PASS</span>
-        <button onclick="document.getElementById('modal-boarding-pass').classList.remove('active')" style="background: none; border: none; color: #fff; font-size: 22px; cursor: pointer;">✕</button>
-      </div>
-      <div id="boarding-pass-modal-content"></div>
-    </div>
-  </div>
-
-  <!-- External & Module Scripts -->
-  <script src="js/audio-effects.js"></script>
   <script src="js/standalone-store.js"></script>
   <script src="js/app.js"></script>
 </body>

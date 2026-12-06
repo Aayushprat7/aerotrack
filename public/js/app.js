@@ -1,5 +1,5 @@
 // AeroTrack Master Application Controller
-// Flightradar24-Inspired Command Center, Slide-Over Drawers, Live Avionics & Map Switcher
+// Fully operational controllers for Live ADS-B Radar, Corridor Search, Price Intel, Special Fares, and Fleet & Watchlist
 
 class AeroApp {
   constructor() {
@@ -8,76 +8,65 @@ class AeroApp {
     this.deals = [];
     this.recommendations = null;
     this.stats = null;
+    this.fleetSummary = null;
 
-    // State persistence
-    this.appliedDiscount = JSON.parse(sessionStorage.getItem('aerotrack_discount') || 'null');
-    this.activeCouponCode = sessionStorage.getItem('aerotrack_coupon') || null;
-    this.selectedFlightId = sessionStorage.getItem('aerotrack_selected_flight') || 'fl-in-01';
-
-    // Standalone fallback engine for GitHub Pages / static hosting
+    this.selectedFlightId = sessionStorage.getItem('aerotrack_selected_flight') || null;
     this.standaloneStore = window.AeroStandaloneStore ? new window.AeroStandaloneStore() : null;
     this.isStandaloneMode = false;
 
-    // Active Drawer state ('none', 'roster', 'prices', 'deals', 'fleet')
     this.activeDrawer = 'none';
-
-    // Core Engines
     this.radar = null;
     this.priceTracker = null;
     this.pollInterval = null;
+    this.dealsCategory = 'all';
 
     this.filters = {
       flightType: 'all',
       search: '',
-      stops: 'all',
-      timeOfDay: 'all',
-      sortBy: 'convenience',
-      minConvenience: 70,
-      wifi: false,
-      extraLegroom: false,
-      digiYatra: false
+      verifiedOnly: false
     };
 
-    // Skyscanner Portal State
-    this.skyscannerState = {
+    this.searchState = {
       origin: 'DEL',
       destination: 'BOM',
       departDate: '',
       returnDate: '',
       tripType: 'oneway',
       cabin: '1-economy',
-      directOnly: true,
-      activeSortTab: 'cheapest',
-      activeDateOffset: 0
+      fareType: 'regular',
+      sortBy: 'cheapest',
+      activeLeg: 'outbound',
+      stopsFilter: 'all',
+      timeFilter: 'all',
+      minConvenience: 0,
+      digiYatraOnly: false,
+      selectedAirlines: null
     };
-    this.boardingCountdownTimer = null;
-    this.skyscannerFlights = [];
+
+    this.lastSearchData = null;
+    this.lastPriceData = null;
   }
 
   async init() {
-    // 1. Initialize Radar Geospatial Engine if map container is on this page
     if (window.AeroRadarEngine && document.getElementById('flight-radar-map')) {
       this.radar = new window.AeroRadarEngine();
-      this.radar.init('flight-radar-map', 'radar-sweep-canvas');
+      this.radar.init('flight-radar-map');
       this.radar.onFocusChange = (info) => this.updateRadarFocusHUD(info);
     }
 
-    // 2. Setup Top Command Bar & Search
     this.setupTopCommandBar();
     this.setupKeyboardShortcuts();
 
-    // 3. Test API connectivity
     await this.testApiConnection();
 
-    // 4. Load initial data
     await Promise.all([
       this.loadFlights(),
+      this.loadStats(),
       this.loadDeals(),
       this.loadRecommendations(),
-      this.loadStats()
+      this.loadFleetSummary()
     ]);
 
-    // 5. Parse URL parameters for direct route/corridor or flight focus
     const urlParams = new URLSearchParams(window.location.search);
     const targetFlightId = urlParams.get('flightId');
     const targetOrigin = urlParams.get('origin');
@@ -88,119 +77,111 @@ class AeroApp {
     }
 
     if (targetFlightId) {
-      const match = this.flights.find(f => f.id === targetFlightId);
+      const match = this.flights.find((f) => f.id === targetFlightId);
+      if (match) {
+        this.selectFlight(match.id);
+      } else if (this.radar) {
+        this.showNotOperationalDialog({
+          title: 'Flight Not Operational',
+          flightQuery: targetFlightId,
+          message: `Flight "${targetFlightId}" is not currently active or airborne in live ADS-B radar coverage.`
+        });
+      }
+    } else if (this.selectedFlightId) {
+      const match = this.flights.find((f) => f.id === this.selectedFlightId);
       if (match) this.selectFlight(match.id);
-      else if (this.flights.length > 0) this.selectFlight(this.flights[0].id);
-    } else if (this.flights.length > 0) {
-      const flight = this.flights.find(f => f.id === this.selectedFlightId) || this.flights[0];
-      this.selectFlight(flight.id);
     }
 
-    // 6. Setup Skyscanner Portal (if on flights.html)
-    this.setupSkyscannerPortal();
+    if (document.getElementById('skyscanner-search-form')) {
+      this.setupCorridorSearchPortal();
+    }
+    if (document.getElementById('priceTrendCanvas')) {
+      this.initPriceIntelPage();
+    }
+    if (document.getElementById('deals-coupons-grid')) {
+      this.renderDealsPage();
+    }
+    if (document.getElementById('fleet-table-body')) {
+      this.setupFleetPage();
+    }
 
-    // 7. Check if URL requested a specific drawer (e.g. /flights or #roster)
-    this.checkInitialDrawer();
-
-    // 8. Start live polling
-    this.startPolling();
-  }
-
-  checkInitialDrawer() {
-    const path = window.location.pathname.toLowerCase();
-    const hash = window.location.hash.toLowerCase();
-    if (path.includes('flights') || hash.includes('roster')) this.openDrawer('roster');
-    else if (path.includes('prices') || hash.includes('prices')) this.openDrawer('prices');
-    else if (path.includes('deals') || hash.includes('deals')) this.openDrawer('deals');
-    else if (path.includes('fleet') || hash.includes('fleet')) this.openDrawer('fleet');
+    if (this.radar || document.getElementById('fleet-table-body') || document.getElementById('fr24-airborne-count')) {
+      this.startPolling();
+    }
   }
 
   async testApiConnection() {
     try {
-      const res = await fetch('/api/stats', { signal: AbortSignal.timeout(1800) });
+      const res = await fetch('/api/stats', { signal: AbortSignal.timeout(2000) });
       if (!res.ok) throw new Error('API unavailable');
       this.isStandaloneMode = false;
     } catch (e) {
       this.isStandaloneMode = true;
-      console.info('ℹ️ Standalone Mode Active (GitHub Pages / offline client simulation ready)');
     }
   }
 
-  /* ========================================================================
-     Universal Dual-Mode Data Layer
-     ======================================================================== */
   async apiGet(endpoint, params = {}) {
     if (this.isStandaloneMode && this.standaloneStore) {
       if (endpoint === '/api/flights') return this.standaloneStore.getAllFlights(params);
-      if (endpoint.startsWith('/api/flights/') && endpoint.endsWith('/telemetry')) {
-        const id = endpoint.split('/')[3];
-        return this.standaloneStore.getFlightById(id);
-      }
-      if (endpoint.startsWith('/api/flights/')) {
-        const id = endpoint.split('/')[3];
-        return this.standaloneStore.getFlightById(id);
-      }
-      if (endpoint === '/api/prices/trends') return this.standaloneStore.getPriceTrends(params.flightId);
       if (endpoint === '/api/deals') return this.standaloneStore.getDeals();
       if (endpoint === '/api/recommendations') return this.standaloneStore.getRecommendations();
       if (endpoint === '/api/stats') return this.standaloneStore.getStats();
+      if (endpoint === '/api/prices/trends') return this.standaloneStore.getPriceTrends(params.origin, params.destination);
+      return null;
     }
 
-    try {
-      const query = new URLSearchParams(params).toString();
-      const url = query ? `${endpoint}?${query}` : endpoint;
-      const res = await fetch(url);
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      return await res.json();
-    } catch (err) {
-      if (this.standaloneStore) {
-        this.isStandaloneMode = true;
-        return this.apiGet(endpoint, params);
-      }
-      throw err;
-    }
+    const cleanParams = {};
+    Object.entries(params).forEach(([k, v]) => {
+      if (v !== undefined && v !== null && v !== '') cleanParams[k] = v;
+    });
+    const query = new URLSearchParams(cleanParams).toString();
+    const url = query ? `${endpoint}?${query}` : endpoint;
+    const res = await fetch(url);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return res.json();
   }
 
   async apiPost(endpoint, data) {
     if (this.isStandaloneMode && this.standaloneStore) {
       if (endpoint === '/api/flights') return this.standaloneStore.addFlight(data);
+      return { ok: false };
     }
-    try {
-      const res = await fetch(endpoint, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(data)
-      });
-      return await res.json();
-    } catch (err) {
-      if (this.standaloneStore) return this.standaloneStore.addFlight(data);
-      throw err;
-    }
+    const res = await fetch(endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(data)
+    });
+    const json = await res.json();
+    if (!res.ok) throw new Error(json.error || `HTTP ${res.status}`);
+    return json;
+  }
+
+  async apiPut(endpoint, data) {
+    const res = await fetch(endpoint, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(data)
+    });
+    const json = await res.json();
+    if (!res.ok) throw new Error(json.error || `HTTP ${res.status}`);
+    return json;
   }
 
   async apiDelete(endpoint) {
     if (this.isStandaloneMode && this.standaloneStore) {
-      const id = endpoint.split('/').pop();
-      return this.standaloneStore.deleteFlight(id);
+      return this.standaloneStore.deleteFlight(endpoint.split('/').pop());
     }
-    try {
-      const res = await fetch(endpoint, { method: 'DELETE' });
-      return await res.json();
-    } catch (err) {
-      if (this.standaloneStore) {
-        const id = endpoint.split('/').pop();
-        return this.standaloneStore.deleteFlight(id);
-      }
-      throw err;
-    }
+    const res = await fetch(endpoint, { method: 'DELETE' });
+    return res.json();
   }
 
   /* ========================================================================
-     Data Fetching & Continuous Telemetry Polling
+     Live Polling
      ======================================================================== */
   async loadFlights() {
     try {
-      this.flights = await this.apiGet('/api/flights', this.filters);
+      const data = await this.apiGet('/api/flights', this.filters);
+      this.flights = Array.isArray(data) ? data : [];
 
       if (this.radar) {
         this.radar.renderFlights(this.flights, (f) => this.selectFlight(f.id));
@@ -209,31 +190,23 @@ class AeroApp {
       this.renderBottomDock();
 
       if (this.selectedFlight) {
-        const updated = this.flights.find(f => f.id === this.selectedFlight.id);
+        const updated = this.flights.find((f) => f.id === this.selectedFlight.id);
         if (updated) {
-          this.selectedFlight = updated;
+          this.selectedFlight = {
+            ...updated,
+            photo: updated.photo || this.selectedFlight.photo,
+            originWeather: this.selectedFlight.originWeather,
+            destinationWeather: this.selectedFlight.destinationWeather
+          };
           this.renderAircraftInspector();
         }
       }
 
       if (this.activeDrawer === 'roster') this.renderRosterDrawer();
-      if (this.activeDrawer === 'fleet') this.renderFleetDrawer();
-    } catch (e) {
-      console.error('Failed to load flights:', e);
-    }
-  }
-
-  async loadDeals() {
-    try {
-      this.deals = await this.apiGet('/api/deals');
-      if (this.activeDrawer === 'deals') this.renderDealsDrawer();
-    } catch (e) {}
-  }
-
-  async loadRecommendations() {
-    try {
-      this.recommendations = await this.apiGet('/api/recommendations');
-      if (this.activeDrawer === 'deals') this.renderDealsDrawer();
+      if (document.getElementById('fleet-table-body')) {
+        this.renderWatchlistSection();
+        this.renderFleetTable();
+      }
     } catch (e) {}
   }
 
@@ -242,9 +215,33 @@ class AeroApp {
       this.stats = await this.apiGet('/api/stats');
       const elAir = document.getElementById('fr24-airborne-count');
       if (elAir && this.stats) {
-        elAir.textContent = `${this.stats.totalTracked || this.stats.inFlight} LIVE ADS-B`;
+        elAir.textContent = this.stats.isGenuineLiveData
+          ? `${this.stats.totalTracked} Live ADS-B • ${this.stats.verifiedRoutes} Routes`
+          : (this.isStandaloneMode ? 'Offline Preview' : 'Syncing ADS-B...');
       }
-      if (this.activeDrawer === 'fleet') this.renderFleetDrawer();
+      this.renderFleetStats();
+    } catch (e) {}
+  }
+
+  async loadDeals() {
+    try {
+      this.deals = (await this.apiGet('/api/deals')) || [];
+      if (document.getElementById('deals-coupons-grid')) this.renderDealsPage();
+    } catch (e) {}
+  }
+
+  async loadRecommendations() {
+    try {
+      this.recommendations = await this.apiGet('/api/recommendations');
+      if (document.getElementById('recommendations-grid')) this.renderDealsPage();
+    } catch (e) {}
+  }
+
+  async loadFleetSummary() {
+    if (!document.getElementById('fleet-top-airlines') || this.isStandaloneMode) return;
+    try {
+      this.fleetSummary = await this.apiGet('/api/fleet/summary');
+      this.renderFleetBreakdown();
     } catch (e) {}
   }
 
@@ -253,26 +250,63 @@ class AeroApp {
     this.pollInterval = setInterval(async () => {
       await this.loadFlights();
       await this.loadStats();
-    }, 2500);
+      if (document.getElementById('fleet-top-airlines')) {
+        await this.loadFleetSummary();
+      }
+    }, 4000);
   }
 
   /* ========================================================================
-     Top Command Bar & Map Layer Switcher
+     Radar Command Bar & Inspector
      ======================================================================== */
   setupTopCommandBar() {
-    // Search input
     const searchInput = document.getElementById('global-flight-search');
     if (searchInput) {
+      let searchAlertTimer = null;
       searchInput.addEventListener('input', (e) => {
-        this.filters.search = e.target.value;
-        this.loadFlights();
-        if (e.target.value.trim() && this.activeDrawer !== 'roster') {
+        const val = e.target.value;
+        this.filters.search = val;
+        if (searchAlertTimer) clearTimeout(searchAlertTimer);
+        this.loadFlights().then(() => {
+          const liveMatches = this.flights.filter((f) => !f.isWatchlist);
+          if (this.radar && val.trim().length >= 3 && liveMatches.length === 0) {
+            searchAlertTimer = setTimeout(() => {
+              const latest = this.flights.filter((f) => !f.isWatchlist);
+              if (searchInput.value.trim() === val.trim() && latest.length === 0) {
+                this.showNotOperationalDialog({
+                  title: 'Flight Not Operational',
+                  flightQuery: val.trim(),
+                  message: `Flight "${val.trim().toUpperCase()}" is not running currently in live airspace.`
+                });
+              }
+            }, 650);
+          }
+        });
+        if (this.radar && val.trim() && this.activeDrawer !== 'roster') {
           this.openDrawer('roster');
+        }
+      });
+
+      searchInput.addEventListener('keydown', async (e) => {
+        if (e.key === 'Enter' && this.radar) {
+          e.preventDefault();
+          const q = searchInput.value.trim();
+          await this.loadFlights();
+          const liveMatches = this.flights.filter((f) => !f.isWatchlist);
+          if (liveMatches.length > 0) {
+            this.selectFlight(liveMatches[0].id);
+            this.closeAllDrawers();
+          } else if (q) {
+            this.showNotOperationalDialog({
+              title: 'Flight Not Operational',
+              flightQuery: q,
+              message: `Flight "${q.toUpperCase()}" is not running currently in live airspace.`
+            });
+          }
         }
       });
     }
 
-    // Audio button
     const audioBtn = document.getElementById('fr24-audio-toggle');
     if (audioBtn) {
       this.updateAudioButtonState(audioBtn);
@@ -280,18 +314,16 @@ class AeroApp {
         if (window.aeroAudio) {
           window.aeroAudio.toggleMute();
           this.updateAudioButtonState(audioBtn);
-          if (!window.aeroAudio.isMuted) window.aeroAudio.playClick();
         }
       });
     }
 
-    // Camera lock button hook
     if (this.radar) {
       this.radar.onCameraLockChange = (isLocked) => {
         const btn = document.getElementById('btn-toggle-camera-lock');
         if (btn) {
-          btn.innerHTML = isLocked ? '🎯 Camera Lock: ON' : '🔓 Camera: FREE PAN';
-          btn.style.borderColor = isLocked ? 'var(--cyan-primary)' : 'rgba(255,255,255,0.2)';
+          btn.textContent = isLocked ? 'Follow: ON' : 'Follow: OFF';
+          btn.style.borderColor = isLocked ? '#f5c518' : 'rgba(255,255,255,0.2)';
         }
       };
     }
@@ -299,47 +331,36 @@ class AeroApp {
 
   updateAudioButtonState(btn) {
     if (!window.aeroAudio) return;
-    btn.innerHTML = window.aeroAudio.isMuted ? '🔇' : '🔊';
+    btn.textContent = window.aeroAudio.isMuted ? '🔇' : '🔊';
     btn.style.opacity = window.aeroAudio.isMuted ? '0.5' : '1';
   }
 
   setLayer(layerName) {
     if (!this.radar) return;
     this.radar.setMapLayer(layerName);
-
-    document.querySelectorAll('.fr24-layer-switcher .layer-btn').forEach(btn => {
+    document.querySelectorAll('.fr24-layer-switcher .layer-btn').forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.layer === layerName);
     });
-
-    this.showToast(`🗺️ Map Switched to ${layerName.toUpperCase()}`);
   }
 
   toggleCameraLock() {
     if (!this.radar) return;
     this.radar.setCameraLock(!this.radar.cameraLock);
-    this.showToast(this.radar.cameraLock ? '🎯 Camera Locked on Aircraft' : '🔓 Camera Unlocked for Free Pan');
+  }
+
+  toggleVerifiedOnlyFilter(forcedVal) {
+    const next = typeof forcedVal === 'boolean' ? forcedVal : !this.filters.verifiedOnly;
+    this.filters.verifiedOnly = next;
+    const cb = document.getElementById('drawer-verified-only');
+    if (cb) cb.checked = next;
+    if (this.radar) this.radar.verifiedOnly = next;
+    this.loadFlights();
   }
 
   showAllAirspace() {
+    this.filters.verifiedOnly = false;
     if (this.radar) {
       this.radar.showAllAirspace();
-      this.showToast('🌐 Radar: Showing All Airspace Fleet');
-      this.loadFlights();
-    }
-  }
-
-  focusSelectedRoute() {
-    if (this.radar) {
-      this.radar.focusSelectedRoute();
-      this.showToast('🎯 Radar: Focused on Selected Travel Route');
-      this.loadFlights();
-    }
-  }
-
-  setRadarCorridor(orig, dest) {
-    if (this.radar) {
-      this.radar.setCorridorFilter(orig, dest);
-      this.showToast(`🎯 Radar: Filtering Corridor ${orig} ➔ ${dest}`);
       this.loadFlights();
     }
   }
@@ -348,35 +369,35 @@ class AeroApp {
     const banner = document.getElementById('radar-focus-banner');
     if (!banner) return;
 
-    if (info.mode === 'all') {
-      banner.className = 'radar-focus-banner all-airspace';
-      banner.innerHTML = `
-        <div class="focus-banner-left">
-          <span class="focus-pulse-dot amber"></span>
-          <span class="focus-title">ALL SUB-CONTINENT AIRSPACE (<strong>${info.totalAirspaceCount}</strong> AIRCRAFT ACTIVE)</span>
-        </div>
-        <button class="btn-focus-toggle" onclick="window.aeroApp.focusSelectedRoute()">🎯 Focus Selected Travel</button>
-      `;
-    } else {
-      const orig = info.corridor?.origin || info.selectedFlight?.origin?.code || 'DEL';
-      const dest = info.corridor?.destination || info.selectedFlight?.destination?.code || 'BOM';
-      const flightNo = info.selectedFlight?.flightNumber || 'ROUTE';
+    const btnVerClass = info.verifiedOnly ? 'active' : '';
+    const verBtnLabel = info.verifiedOnly ? 'All Aircraft' : `Verified Routes (${info.verifiedCount})`;
+
+    if (info.mode === 'corridor' && info.corridor) {
       banner.className = 'radar-focus-banner';
       banner.innerHTML = `
         <div class="focus-banner-left">
           <span class="focus-pulse-dot"></span>
-          <span class="focus-title">FOCUSED TRAVEL: <strong style="color: #00f0ff;">${orig} ➔ ${dest}</strong> &bull; <span style="color: #ffd700;">${flightNo}</span> (${info.suitableCount} suitable flights)</span>
+          <span class="focus-title">Corridor: <strong style="color: #f5c518;">${info.corridor.origin} ➔ ${info.corridor.destination}</strong> • ${info.suitableCount} airborne</span>
         </div>
-        <button class="btn-focus-toggle" onclick="window.aeroApp.showAllAirspace()">🌐 Show All Airspace (${info.totalAirspaceCount})</button>
+        <button type="button" class="btn-focus-toggle" onclick="window.aeroApp.showAllAirspace()">Show All (${info.totalAirspaceCount})</button>
+      `;
+    } else {
+      banner.className = 'radar-focus-banner all-airspace';
+      banner.innerHTML = `
+        <div class="focus-banner-left">
+          <span class="focus-pulse-dot amber"></span>
+          <span class="focus-title"><strong>${info.totalAirspaceCount}</strong> Live Aircraft • ${info.verifiedCount} Verified Routes</span>
+        </div>
+        <div style="display:flex; gap:8px; align-items:center;">
+          <button type="button" class="btn-focus-toggle ${btnVerClass}" onclick="window.aeroApp.toggleVerifiedOnlyFilter()">${verBtnLabel}</button>
+          <button type="button" class="btn-focus-toggle" onclick="window.aeroApp.openDrawer('roster')">Traffic List</button>
+        </div>
       `;
     }
   }
 
-  /* ========================================================================
-     Flight Selection & Flightradar24 Left Inspector
-     ======================================================================== */
-  selectFlight(flightId) {
-    const flight = this.flights.find(f => f.id === flightId);
+  async selectFlight(flightId) {
+    const flight = this.flights.find((f) => f.id === flightId);
     if (!flight) return;
 
     this.selectedFlightId = flightId;
@@ -384,1288 +405,1350 @@ class AeroApp {
     sessionStorage.setItem('aerotrack_selected_flight', flightId);
 
     if (window.aeroAudio) window.aeroAudio.playClick();
-
-    if (this.radar) {
-      this.radar.focusFlight(flight);
-    }
+    if (this.radar) this.radar.focusFlight(flight);
 
     this.openAircraftPanel();
     this.renderAircraftInspector();
     this.renderBottomDock();
 
-    if (this.activeDrawer === 'prices') {
-      this.loadPriceChartForFlight(flight.id);
+    if (!this.isStandaloneMode) {
+      try {
+        const enriched = await this.apiGet(`/api/flights/${encodeURIComponent(flightId)}/telemetry`);
+        if (enriched && this.selectedFlight?.id === flightId) {
+          this.selectedFlight = enriched;
+          this.renderAircraftInspector();
+        }
+      } catch (e) {}
     }
   }
 
   openAircraftPanel() {
-    const panel = document.getElementById('fr24-aircraft-panel');
-    if (panel) panel.classList.add('active');
+    document.getElementById('fr24-aircraft-panel')?.classList.add('active');
   }
 
   closeAircraftPanel() {
-    const panel = document.getElementById('fr24-aircraft-panel');
-    if (panel) panel.classList.remove('active');
-    if (window.aeroAudio) window.aeroAudio.playClick();
+    document.getElementById('fr24-aircraft-panel')?.classList.remove('active');
+  }
+
+  async saveSelectedFlightToWatchlist() {
+    const f = this.selectedFlight;
+    if (!f) return;
+    try {
+      await this.apiPost('/api/flights', {
+        flightNumber: f.flightNumber || f.callsign,
+        airline: f.airline,
+        origin: f.origin?.code || 'DEL',
+        destination: f.destination?.code || 'BOM',
+        departureTime: f.departureTime || '',
+        arrivalTime: f.arrivalTime || '',
+        status: f.status || 'Watchlist'
+      });
+      this.showToast(`Saved ${f.flightNumber} to Watchlist.`);
+    } catch (err) {
+      this.showToast(`Could not save: ${err.message}`);
+    }
   }
 
   renderAircraftInspector() {
     const flight = this.selectedFlight;
     if (!flight) return;
 
-    const elNo = document.getElementById('insp-flight-num');
-    const elAir = document.getElementById('insp-airline');
-    const elType = document.getElementById('insp-aircraft');
-    const elOrig = document.getElementById('insp-orig-code');
-    const elOrigCity = document.getElementById('insp-orig-city');
-    const elDep = document.getElementById('insp-dep-time');
-    const elDest = document.getElementById('insp-dest-code');
-    const elDestCity = document.getElementById('insp-dest-city');
-    const elArr = document.getElementById('insp-arr-time');
-    const elFill = document.getElementById('insp-progress-fill');
-    const elPct = document.getElementById('insp-progress-pct');
-    const elDur = document.getElementById('insp-duration');
-    const elAlt = document.getElementById('insp-altitude');
-    const elSpd = document.getElementById('insp-speed');
-    const elVSpd = document.getElementById('insp-vspeed');
-    const elHead = document.getElementById('insp-heading');
-    const elSquawk = document.getElementById('insp-squawk');
-    const elIcao = document.getElementById('insp-icao24');
-    const elPhase = document.getElementById('insp-flight-phase');
-    const elProv = document.getElementById('insp-provenance');
+    const set = (id, val) => {
+      const el = document.getElementById(id);
+      if (el) el.textContent = val;
+    };
 
-    if (elNo) elNo.textContent = flight.flightNumber;
-    if (elAir) elAir.textContent = `${flight.airline} • Origin: ${flight.originCountry || 'India'}`;
-    if (elType) elType.textContent = `${flight.aircraft || 'Commercial Aircraft'} • Mode-S Transponder`;
+    set('insp-flight-num', flight.callsign || flight.flightNumber || 'UNIDENTIFIED');
 
-    if (elOrig) elOrig.textContent = flight.origin?.code || 'DEL';
-    if (elOrigCity) elOrigCity.textContent = `${flight.origin?.city || 'Delhi'}, ${flight.origin?.country || 'India'}`;
-    if (elDep) elDep.textContent = flight.departureTime || '07:00 AM';
-
-    if (elDest) elDest.textContent = flight.destination?.code || 'BOM';
-    if (elDestCity) elDestCity.textContent = `${flight.destination?.city || 'Mumbai'}, ${flight.destination?.country || 'India'}`;
-    if (elArr) elArr.textContent = flight.arrivalTime || '09:15 AM';
-
-    const pct = Math.round((flight.progress || 0.4) * 100);
-    if (elFill) elFill.style.width = `${pct}%`;
-    if (elPct) elPct.textContent = `${pct}% Route Completed`;
-    if (elDur) elDur.textContent = `Est. Route: ${flight.duration || '2h 15m'}`;
-
-    if (elAlt) elAlt.textContent = `${(flight.altitude || 0).toLocaleString()} FT`;
-    if (elSpd) elSpd.textContent = `${flight.speed || 0} KTS`;
-    
-    if (elVSpd) {
-      const vr = flight.verticalRate !== undefined ? flight.verticalRate : 0;
-      if (vr > 250) {
-        elVSpd.textContent = `↑ +${vr.toLocaleString()} FPM`;
-        elVSpd.style.color = 'var(--emerald-accent)';
-      } else if (vr < -250) {
-        elVSpd.textContent = `↓ ${vr.toLocaleString()} FPM`;
-        elVSpd.style.color = 'var(--amber-accent)';
+    const csChip = document.getElementById('insp-callsign-chip');
+    if (csChip) {
+      if (flight.flightNumber && flight.flightNumber !== flight.callsign) {
+        csChip.textContent = flight.flightNumber;
+        csChip.style.display = 'inline-block';
       } else {
-        elVSpd.textContent = '0 FPM (Level)';
-        elVSpd.style.color = 'var(--cyan-primary)';
+        csChip.style.display = 'none';
       }
     }
 
-    if (elHead) elHead.textContent = `${flight.heading || 0}°`;
-    if (elSquawk) elSquawk.textContent = flight.squawk ? `SQK ${flight.squawk}` : 'SQK 2000';
-    if (elIcao) elIcao.textContent = flight.icao24 ? `#${flight.icao24.toUpperCase()}` : '#LIVE';
-    if (elPhase) elPhase.textContent = (flight.status || 'Cruising').toUpperCase();
-    if (elProv) {
-      elProv.textContent = flight.source ? `GENUINE TELEMETRY • ${flight.source.toUpperCase()}` : 'GENUINE ADS-B • OPENSKY NETWORK TELEMETRY';
+    const acChip = document.getElementById('insp-actype-chip');
+    if (acChip) {
+      if (flight.aircraftTypeCode) {
+        acChip.textContent = flight.aircraftTypeCode;
+        acChip.style.display = 'inline-block';
+      } else {
+        acChip.style.display = 'none';
+      }
     }
 
-    // Render Vertical Altitude Profile Graph
-    this.renderMiniProfileChart(flight.progress || 0.4);
+    set('insp-airline', flight.airline || 'Operator');
+
+    const photoBox = document.getElementById('insp-photo-box');
+    if (photoBox) {
+      if (flight.photo?.src) {
+        photoBox.innerHTML = `
+          <img src="${flight.photo.src}" alt="${flight.aircraft} ${flight.registration || ''}" />
+          <div class="fr24-photo-credit">
+            <span>© ${flight.photo.photographer || 'Planespotters.net'}</span>
+            <a href="${flight.photo.link}" target="_blank" rel="noopener noreferrer" style="color:#f5c518; text-decoration:none;">View Photo ↗</a>
+          </div>
+        `;
+      } else {
+        photoBox.innerHTML = `
+          <div class="fr24-photo-empty">
+            <span style="color:#cbd5e1; font-weight:600;">${flight.aircraft || 'Commercial Aircraft'}</span>
+            <span>${flight.registration ? `Tail ${flight.registration}` : 'Awaiting airframe photo'}</span>
+          </div>
+        `;
+      }
+    }
+
+    if (flight.routeVerified && flight.origin && flight.destination) {
+      set('insp-orig-code', flight.origin.code);
+      set('insp-orig-city', flight.origin.city || flight.origin.code);
+      set('insp-dest-code', flight.destination.code);
+      set('insp-dest-city', flight.destination.city || flight.destination.code);
+
+      set('insp-dep-time', flight.departureTime ? `${flight.departureTime} IST` : 'On Ground');
+      set('insp-arr-time', flight.arrivalTime ? `${flight.arrivalTime} IST` : '—');
+
+      const pct = Math.round((flight.progress || 0) * 100);
+      const fill = document.getElementById('insp-progress-fill');
+      if (fill) fill.style.width = `${pct}%`;
+
+      set('insp-progress-left', flight.distanceFlownKm != null ? `${flight.distanceFlownKm} km, ${flight.elapsedStr || '00:00'} ago` : '—');
+      set('insp-progress-right', flight.distanceRemainingKm != null && flight.remainingStr ? `${flight.distanceRemainingKm} km, in ${flight.remainingStr}` : '—');
+    } else {
+      set('insp-orig-code', 'ADS-B');
+      set('insp-orig-city', 'Route Unfiled');
+      set('insp-dest-code', 'LIVE');
+      set('insp-dest-city', 'Track Only');
+      set('insp-dep-time', '—');
+      set('insp-arr-time', '—');
+      const fill = document.getElementById('insp-progress-fill');
+      if (fill) fill.style.width = '0%';
+      set('insp-progress-left', `${flight.currentLat?.toFixed(2)}°, ${flight.currentLon?.toFixed(2)}°`);
+      set('insp-progress-right', 'No guessed route');
+    }
+
+    set('insp-altitude', `${(flight.altitude || 0).toLocaleString()} ft`);
+    set('insp-speed', `${flight.speed || 0} kts`);
+    set('insp-aircraft', flight.aircraft || '—');
+    set('insp-reg', flight.registration || '—');
+    set('insp-vspeed', `${flight.verticalRate > 0 ? '+' : ''}${flight.verticalRate || 0} fpm`);
+    set('insp-heading', `${flight.heading ?? 0}°`);
+    set('insp-squawk', flight.squawk || '—');
+    set('insp-icao24', flight.icao24 ? flight.icao24.toUpperCase() : 'WATCH');
+
+    const wxBox = document.getElementById('insp-weather-strip');
+    if (wxBox) {
+      const lines = [];
+      if (flight.originWeather) {
+        const w = flight.originWeather;
+        lines.push(`<div><strong>${flight.origin?.code || w.icao} Weather:</strong> ${w.tempC ?? '—'}°C • Wind ${w.windDir ?? '—'}°/${w.windKts ?? '—'}kt • ${w.flightCategory || 'METAR'}</div>`);
+      }
+      if (flight.destinationWeather) {
+        const w = flight.destinationWeather;
+        lines.push(`<div><strong>${flight.destination?.code || w.icao} Weather:</strong> ${w.tempC ?? '—'}°C • Wind ${w.windDir ?? '—'}°/${w.windKts ?? '—'}kt • ${w.flightCategory || 'METAR'}</div>`);
+      }
+      wxBox.innerHTML = lines.join('');
+      wxBox.style.display = lines.length > 0 ? 'flex' : 'none';
+    }
+
+    const fr24Btn = document.getElementById('btn-verify-fr24');
+    if (fr24Btn) fr24Btn.href = flight.verifyLinks?.flightradar24 || 'https://www.flightradar24.com';
+
+    const searchBtn = document.getElementById('btn-search-corridor');
+    if (searchBtn) {
+      searchBtn.textContent =
+        flight.routeVerified && flight.origin && flight.destination
+          ? `Compare ${flight.origin.code} ➔ ${flight.destination.code} Fares`
+          : 'Open Flight Search';
+    }
   }
 
-  renderMiniProfileChart(progress) {
-    const canvas = document.getElementById('miniProfileCanvas');
-    if (!canvas) return;
-    const ctx = canvas.getContext('2d');
-    const w = canvas.width = canvas.parentElement.clientWidth;
-    const h = canvas.height = 90;
-
-    ctx.clearRect(0, 0, w, h);
-
-    // Profile curve: Takeoff climb -> Cruise -> Descent
-    ctx.beginPath();
-    ctx.moveTo(10, h - 10);
-    ctx.quadraticCurveTo(w * 0.18, 16, w * 0.35, 18);
-    ctx.lineTo(w * 0.75, 18);
-    ctx.quadraticCurveTo(w * 0.88, 20, w - 10, h - 10);
-
-    // Stroke
-    ctx.strokeStyle = '#ffd700';
-    ctx.lineWidth = 2.5;
-    ctx.stroke();
-
-    // Area gradient
-    const grad = ctx.createLinearGradient(0, 0, 0, h);
-    grad.addColorStop(0, 'rgba(255, 215, 0, 0.25)');
-    grad.addColorStop(1, 'rgba(255, 215, 0, 0)');
-    ctx.lineTo(w - 10, h - 10);
-    ctx.lineTo(10, h - 10);
-    ctx.closePath();
-    ctx.fillStyle = grad;
-    ctx.fill();
-
-    // Current position airplane indicator on the profile curve
-    const curX = 10 + progress * (w - 20);
-    let curY = 18;
-    if (progress < 0.25) curY = h - 10 - (progress / 0.25) * (h - 28);
-    else if (progress > 0.75) curY = 18 + ((progress - 0.75) / 0.25) * (h - 28);
-
-    ctx.fillStyle = '#00f0ff';
-    ctx.beginPath();
-    ctx.arc(curX, curY, 5, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.strokeStyle = '#fff';
-    ctx.lineWidth = 1.5;
-    ctx.stroke();
+  searchSelectedCorridor() {
+    if (this.selectedFlight?.routeVerified && this.selectedFlight.origin && this.selectedFlight.destination) {
+      window.location.href = `flights.html?origin=${encodeURIComponent(this.selectedFlight.origin.code)}&destination=${encodeURIComponent(this.selectedFlight.destination.code)}`;
+    } else {
+      window.location.href = 'flights.html';
+    }
   }
 
-  /* ========================================================================
-     Slide-Over Drawers Controller (Roster, Prices, Deals, Fleet)
-     ======================================================================== */
   openDrawer(drawerId) {
     this.activeDrawer = drawerId;
-    if (window.aeroAudio) window.aeroAudio.playClick();
-
-    // Close all other drawers
-    document.querySelectorAll('.fr24-drawer').forEach(d => d.classList.remove('active'));
-
-    const target = document.getElementById(`drawer-${drawerId}`);
-    const backdrop = document.getElementById('fr24-drawer-backdrop');
-
-    if (target) target.classList.add('active');
-    if (backdrop) backdrop.classList.add('active');
-
-    // Update active nav tab
-    document.querySelectorAll('.fr24-nav-btn').forEach(btn => {
-      btn.classList.toggle('active', btn.dataset.drawer === drawerId);
-    });
-
-    // Populate contents
+    document.querySelectorAll('.fr24-drawer').forEach((d) => d.classList.remove('active'));
+    document.getElementById(`drawer-${drawerId}`)?.classList.add('active');
+    document.getElementById('fr24-drawer-backdrop')?.classList.add('active');
     if (drawerId === 'roster') this.initRosterDrawer();
-    else if (drawerId === 'prices') this.initPricesDrawer();
-    else if (drawerId === 'deals') this.initDealsDrawer();
-    else if (drawerId === 'fleet') this.initFleetDrawer();
   }
 
   closeAllDrawers() {
     this.activeDrawer = 'none';
-    if (window.aeroAudio) window.aeroAudio.playClick();
-
-    document.querySelectorAll('.fr24-drawer').forEach(d => d.classList.remove('active'));
-    const backdrop = document.getElementById('fr24-drawer-backdrop');
-    if (backdrop) backdrop.classList.remove('active');
-
-    document.querySelectorAll('.fr24-nav-btn').forEach(btn => {
-      btn.classList.toggle('active', btn.dataset.drawer === 'none');
-    });
+    document.querySelectorAll('.fr24-drawer').forEach((d) => d.classList.remove('active'));
+    document.getElementById('fr24-drawer-backdrop')?.classList.remove('active');
   }
 
-  openPriceForFlight() {
-    this.openDrawer('prices');
-  }
-
-  /* ========================================================================
-     Drawer 1: Flight Roster
-     ======================================================================== */
   initRosterDrawer() {
-    const stopsSelect = document.getElementById('roster-stops');
-    if (stopsSelect) {
-      stopsSelect.value = this.filters.stops;
-      stopsSelect.onchange = (e) => { this.filters.stops = e.target.value; this.loadFlights(); };
-    }
-
-    const timeSelect = document.getElementById('roster-time');
-    if (timeSelect) {
-      timeSelect.value = this.filters.timeOfDay;
-      timeSelect.onchange = (e) => { this.filters.timeOfDay = e.target.value; this.loadFlights(); };
-    }
-
-    const slider = document.getElementById('roster-conv-slider');
-    const sliderVal = document.getElementById('roster-conv-val');
-    if (slider) {
-      slider.value = this.filters.minConvenience;
-      slider.oninput = (e) => {
-        this.filters.minConvenience = e.target.value;
-        if (sliderVal) sliderVal.textContent = `${e.target.value}%+`;
-        this.loadFlights();
-      };
-    }
-
-    document.querySelectorAll('.sector-pill-btn').forEach(btn => {
+    document.querySelectorAll('.sector-pill-btn').forEach((btn) => {
       btn.onclick = () => {
-        document.querySelectorAll('.sector-pill-btn').forEach(b => b.classList.remove('active'));
+        document.querySelectorAll('.sector-pill-btn').forEach((b) => b.classList.remove('active'));
         btn.classList.add('active');
         this.filters.flightType = btn.dataset.type;
         this.loadFlights();
       };
     });
-
     this.renderRosterDrawer();
   }
 
   renderRosterDrawer() {
     const container = document.getElementById('roster-cards-container');
+    if (!container || document.getElementById('skyscanner-search-form')) return;
+
+    const liveRoster = this.flights.filter((f) => !f.isWatchlist);
+    const countEl = document.getElementById('drawer-live-count');
+    if (countEl) countEl.textContent = `${liveRoster.length} tracked`;
+
+    if (liveRoster.length === 0 && this.filters.search?.trim()) {
+      container.innerHTML = `
+        <div class="avionics-tile" style="border-color:#ef4444; background:rgba(239,68,68,0.12); text-align:center; padding:18px;">
+          <div style="font-weight:800; color:#fca5a5; font-size:14px; margin-bottom:6px;">Flight Not Operational</div>
+          <div style="font-size:12px; color:#cbd5e1; margin-bottom:10px;">"${this.filters.search.trim().toUpperCase()}" is not running currently in live radar coverage.</div>
+          <button type="button" class="btn-focus-toggle" onclick="const i=document.getElementById('global-flight-search'); if(i){i.value=''; window.aeroApp.filters.search=''; window.aeroApp.loadFlights();}">Clear Search</button>
+        </div>
+      `;
+      return;
+    }
+
+    container.innerHTML = liveRoster
+      .slice(0, 60)
+      .map((f) => {
+        const isSelected = f.id === this.selectedFlight?.id;
+        const routeLabel = f.routeVerified && f.origin && f.destination ? `${f.origin.code} ➔ ${f.destination.code}` : 'ADS-B Track';
+        return `
+          <div class="avionics-tile" style="cursor:pointer; ${isSelected ? 'border-color:#f5c518;' : ''}" onclick="window.aeroApp.selectFlight('${f.id}'); window.aeroApp.closeAllDrawers();">
+            <div style="display:flex; justify-content:space-between; align-items:center;">
+              <div>
+                <div style="font-weight:700; color:#fff;">${f.flightNumber} <span style="font-size:11px; color:#94a3b8;">${f.registration || ''}</span></div>
+                <div style="font-size:11.5px; color:#94a3b8;">${f.airline}</div>
+              </div>
+              <div style="text-align:right;">
+                <div style="font-family:var(--font-mono); font-size:12px; font-weight:700; color:${f.routeVerified ? '#34d399' : '#94a3b8'};">${routeLabel}</div>
+                <div style="font-size:10.5px; font-family:var(--font-mono); color:#64748b;">${(f.altitude || 0).toLocaleString()} ft • ${f.speed || 0} kts</div>
+              </div>
+            </div>
+          </div>
+        `;
+      })
+      .join('');
+  }
+
+  renderBottomDock() {
+    const container = document.getElementById('fr24-bottom-dock');
     if (!container) return;
 
-    // If on Skyscanner flight search page, use dedicated Skyscanner renderer
-    if (document.getElementById('skyscanner-search-form')) {
-      this.renderSkyscannerResults();
-      return;
-    }
+    const liveOnly = this.flights.filter((f) => !f.isWatchlist);
+    const verified = liveOnly.filter((f) => f.routeVerified).slice(0, 12);
+    const list = verified.length > 0 ? verified : liveOnly.slice(0, 10);
 
-    if (this.flights.length === 0) {
-      container.innerHTML = `
-        <div style="text-align: center; padding: 40px; color: #94a3b8;">
-          No flights match the current filter criteria.
-        </div>
-      `;
-      return;
-    }
-
-    container.innerHTML = this.flights.map(f => {
-      const isSelected = f.id === this.selectedFlight?.id;
-      const finalPrice = this.calculateDiscountedPrice(f.currentPrice);
-      const hasDiscount = finalPrice < f.currentPrice;
-
-      return `
-        <div class="avionics-tile" style="cursor: pointer; ${isSelected ? 'border-color: var(--cyan-primary); background: rgba(0,240,255,0.06);' : ''}" onclick="window.aeroApp.selectFlight('${f.id}')">
-          <div style="display: flex; justify-content: space-between; align-items: flex-start;">
-            <div>
-              <div style="display: flex; align-items: center; gap: 8px;">
-                <span style="font-family: var(--font-display); font-size: 20px; font-weight: 700; color: #fff;">${f.flightNumber}</span>
-                <span style="font-size: 10px; font-family: var(--font-mono); color: var(--fr24-yellow); background: rgba(255,215,0,0.12); padding: 1px 6px; border-radius: 4px;">${f.status}</span>
-              </div>
-              <div style="font-size: 12px; color: #94a3b8; margin-top: 2px;">${f.airline} • ${f.origin?.code} ➔ ${f.destination?.code}</div>
-            </div>
-            <div style="text-align: right;">
-              <div style="font-family: var(--font-mono); font-size: 18px; font-weight: 700; color: var(--emerald-accent);">₹${finalPrice.toLocaleString('en-IN')}</div>
-              ${hasDiscount ? `<div style="font-size: 10px; text-decoration: line-through; color: var(--rose-accent);">₹${f.currentPrice.toLocaleString('en-IN')}</div>` : ''}
-            </div>
-          </div>
-          <div style="display: flex; justify-content: space-between; margin-top: 10px; font-size: 11px; font-family: var(--font-mono); color: #64748b;">
-            <span>⏱ ${f.duration} (${f.stopDetails})</span>
-            <span style="color: var(--cyan-primary);">Score: ${f.convenienceScore}/100</span>
-          </div>
-        </div>
-      `;
-    }).join('');
+    container.innerHTML = list
+      .map((f) => {
+        const isSel = f.id === this.selectedFlight?.id;
+        const route = f.routeVerified && f.origin && f.destination ? `${f.origin.code} ➔ ${f.destination.code}` : `${(f.altitude || 0).toLocaleString()} ft`;
+        return `
+          <button type="button" class="fr24-dock-chip ${isSel ? 'active' : ''}" onclick="window.aeroApp.selectFlight('${f.id}')">
+            <span style="font-weight:700; font-size:13px;">${f.flightNumber}</span>
+            <span style="font-size:11px; color:#94a3b8;">${route}</span>
+          </button>
+        `;
+      })
+      .join('');
   }
 
   /* ========================================================================
-     Skyscanner Portal Controller & Desktop Boarding HUD Engine
+     Flight Search (Live Google Flights Schedules & Prices + MakeMyTrip/Skyscanner UI)
      ======================================================================== */
-  setupSkyscannerPortal() {
-    const searchForm = document.getElementById('skyscanner-search-form');
-    if (!searchForm) return;
+  getIstTodayIso() {
+    const now = new Date();
+    const ist = new Date(now.toLocaleString('en-US', { timeZone: 'Asia/Kolkata' }));
+    return `${ist.getFullYear()}-${String(ist.getMonth() + 1).padStart(2, '0')}-${String(ist.getDate()).padStart(2, '0')}`;
+  }
 
-    // Default departure date to tomorrow
-    const tomorrow = new Date();
-    tomorrow.setDate(tomorrow.getDate() + 1);
-    const tomorrowStr = tomorrow.toISOString().split('T')[0];
+  addDaysToIso(isoDate, delta) {
+    const d = new Date(`${isoDate}T00:00:00Z`);
+    d.setUTCDate(d.getUTCDate() + delta);
+    return d.toISOString().slice(0, 10);
+  }
+
+  syncDepartReturnConstraints(snapReturnToNextDay = false) {
     const departInput = document.getElementById('search-date-depart');
-    if (departInput && !departInput.value) {
-      departInput.value = tomorrowStr;
-      this.skyscannerState.departDate = tomorrowStr;
-    }
-
-    // Default return date to 4 days later
-    const returnDate = new Date();
-    returnDate.setDate(returnDate.getDate() + 5);
     const returnInput = document.getElementById('search-date-return');
-    if (returnInput && !returnInput.value) {
-      returnInput.value = returnDate.toISOString().split('T')[0];
-      this.skyscannerState.returnDate = returnInput.value;
+    if (!departInput) return;
+
+    const todayIso = this.getIstTodayIso();
+    departInput.min = todayIso;
+    if (!departInput.value || departInput.value < todayIso) {
+      departInput.value = this.addDaysToIso(todayIso, 1);
     }
 
-    // Origin and Destination badge listeners
+    if (returnInput) {
+      const nextDayFromDepart = this.addDaysToIso(departInput.value, 1);
+      returnInput.min = nextDayFromDepart;
+      if (snapReturnToNextDay || !returnInput.value || returnInput.value < nextDayFromDepart) {
+        returnInput.value = nextDayFromDepart;
+      }
+    }
+
+    this.searchState.departDate = departInput.value;
+    if (returnInput) this.searchState.returnDate = returnInput.value;
+  }
+
+  setupCorridorSearchPortal() {
+    const form = document.getElementById('skyscanner-search-form');
+    if (!form) return;
+
+    const departInput = document.getElementById('search-date-depart');
+    const retInput = document.getElementById('search-date-return');
     const originSel = document.getElementById('search-origin');
     const destSel = document.getElementById('search-destination');
-    if (originSel) {
-      originSel.addEventListener('change', (e) => {
-        const badge = document.getElementById('iata-badge-origin');
-        if (badge) badge.textContent = e.target.value;
-        this.skyscannerState.origin = e.target.value;
-      });
-    }
-    if (destSel) {
-      destSel.addEventListener('change', (e) => {
-        const badge = document.getElementById('iata-badge-dest');
-        if (badge) badge.textContent = e.target.value;
-        this.skyscannerState.destination = e.target.value;
-      });
-    }
+    const cabinSel = document.getElementById('search-cabin-class');
 
-    // Bind form submission
-    searchForm.addEventListener('submit', (e) => {
-      e.preventDefault();
-      this.executeSkyscannerSearch();
-    });
+    this.syncDepartReturnConstraints(true);
 
-    // Bind Sidebar Filters
-    const stopsSel = document.getElementById('roster-stops');
-    if (stopsSel) {
-      stopsSel.addEventListener('change', (e) => {
-        this.filters.stops = e.target.value;
-        this.renderSkyscannerResults();
-      });
-    }
-
-    const timeSel = document.getElementById('roster-time');
-    if (timeSel) {
-      timeSel.addEventListener('change', (e) => {
-        this.filters.timeOfDay = e.target.value;
-        this.renderSkyscannerResults();
-      });
-    }
-
-    const convSlider = document.getElementById('roster-conv-slider');
-    if (convSlider) {
-      convSlider.addEventListener('input', (e) => {
-        this.filters.minConvenience = e.target.value;
-        const val = document.getElementById('roster-conv-val');
-        if (val) val.textContent = `${e.target.value}%+`;
-        this.renderSkyscannerResults();
-      });
-    }
-
-    // Bind amenity toggle buttons
-    ['digiyatra', 'wifi', 'legroom'].forEach(amenity => {
-      const btn = document.getElementById(`btn-amenity-${amenity}`);
-      if (btn) {
-        btn.addEventListener('click', () => {
-          btn.classList.toggle('active');
-          if (amenity === 'digiyatra') this.filters.digiYatra = btn.classList.contains('active');
-          if (amenity === 'wifi') this.filters.wifi = btn.classList.contains('active');
-          if (amenity === 'legroom') this.filters.extraLegroom = btn.classList.contains('active');
-          this.renderSkyscannerResults();
-        });
-      }
-    });
-
-    // Check URL parameters for preset searches
     const urlParams = new URLSearchParams(window.location.search);
-    const qOrigin = urlParams.get('origin');
-    const qDest = urlParams.get('destination');
-    if (qOrigin && originSel) {
-      originSel.value = qOrigin.toUpperCase();
-      const badge = document.getElementById('iata-badge-origin');
-      if (badge) badge.textContent = qOrigin.toUpperCase();
-      this.skyscannerState.origin = qOrigin.toUpperCase();
-    }
-    if (qDest && destSel) {
-      destSel.value = qDest.toUpperCase();
-      const badge = document.getElementById('iata-badge-dest');
-      if (badge) badge.textContent = qDest.toUpperCase();
-      this.skyscannerState.destination = qDest.toUpperCase();
+    if (urlParams.get('origin') && originSel) originSel.value = urlParams.get('origin').toUpperCase();
+    if (urlParams.get('destination') && destSel) destSel.value = urlParams.get('destination').toUpperCase();
+    if (urlParams.get('fareType')) {
+      this.searchState.fareType = urlParams.get('fareType');
+      document.querySelectorAll('.mmt-fare-chip').forEach((b) => {
+        b.classList.toggle('active', b.dataset.fare === this.searchState.fareType);
+      });
     }
 
-    // Execute initial search so user is greeted with rich Skyscanner results
-    this.executeSkyscannerSearch();
+    if (originSel) originSel.addEventListener('change', () => { this.searchState.selectedAirlines = null; this.executeCorridorSearch(); });
+    if (destSel) destSel.addEventListener('change', () => { this.searchState.selectedAirlines = null; this.executeCorridorSearch(); });
+    if (departInput) {
+      departInput.addEventListener('change', () => {
+        // Always set return date to strict next day of From date whenever From date changes
+        this.syncDepartReturnConstraints(true);
+        this.executeCorridorSearch();
+      });
+    }
+    if (retInput) {
+      retInput.addEventListener('change', () => {
+        this.syncDepartReturnConstraints(false);
+        if (this.searchState.tripType === 'round') this.executeCorridorSearch();
+      });
+    }
+    if (cabinSel) cabinSel.addEventListener('change', () => this.executeCorridorSearch());
+
+    form.addEventListener('submit', (e) => {
+      e.preventDefault();
+      this.syncDepartReturnConstraints(false);
+      this.executeCorridorSearch();
+    });
+
+    this.recalcBoardingPolicy();
+    this.executeCorridorSearch();
   }
 
   setTripType(type) {
-    this.skyscannerState.tripType = type;
-    const pillOneWay = document.getElementById('pill-trip-oneway');
-    const pillRound = document.getElementById('pill-trip-round');
-    const returnGroup = document.getElementById('group-date-return');
-    const returnInput = document.getElementById('search-date-return');
+    this.searchState.tripType = type;
+    this.searchState.activeLeg = 'outbound';
+    document.getElementById('pill-trip-oneway')?.classList.toggle('active', type === 'oneway');
+    document.getElementById('pill-trip-round')?.classList.toggle('active', type === 'round');
+    const retGroup = document.getElementById('group-date-return');
+    const retInput = document.getElementById('search-date-return');
+    if (retGroup) retGroup.style.opacity = type === 'round' ? '1' : '0.45';
+    if (retInput) retInput.disabled = type !== 'round';
+    this.syncDepartReturnConstraints(false);
+    this.executeCorridorSearch();
+  }
 
-    if (pillOneWay && pillRound) {
-      if (type === 'oneway') {
-        pillOneWay.classList.add('active');
-        pillRound.classList.remove('active');
-        if (returnGroup) returnGroup.style.opacity = '0.4';
-        if (returnInput) returnInput.disabled = true;
-      } else {
-        pillOneWay.classList.remove('active');
-        pillRound.classList.add('active');
-        if (returnGroup) returnGroup.style.opacity = '1';
-        if (returnInput) returnInput.disabled = false;
-      }
-    }
-    if (window.aeroAudio) window.aeroAudio.playClick();
+  setActiveTripLeg(leg) {
+    this.searchState.activeLeg = leg;
+    this.searchState.selectedAirlines = null;
+    document.getElementById('btn-leg-outbound')?.classList.toggle('active', leg === 'outbound');
+    document.getElementById('btn-leg-return')?.classList.toggle('active', leg === 'return');
+    this.renderAirlinesSidebar(this.lastSearchData);
+    this.renderFlightCards();
+  }
+
+  setFareType(fareType) {
+    this.searchState.fareType = fareType;
+    document.querySelectorAll('.mmt-fare-chip').forEach((b) => {
+      b.classList.toggle('active', b.dataset.fare === fareType);
+    });
+    this.renderFlightCards();
+  }
+
+  setTravelSort(sortBy) {
+    this.searchState.sortBy = sortBy;
+    ['best', 'cheapest', 'fastest'].forEach((k) => {
+      document.getElementById(`sort-tab-${k}`)?.classList.toggle('active', k === sortBy);
+    });
+    this.renderFlightCards();
   }
 
   swapOriginDestination() {
     const originSel = document.getElementById('search-origin');
     const destSel = document.getElementById('search-destination');
     if (!originSel || !destSel) return;
-
-    const temp = originSel.value;
+    const tmp = originSel.value;
     originSel.value = destSel.value;
-    destSel.value = temp;
-
-    this.skyscannerState.origin = originSel.value;
-    this.skyscannerState.destination = destSel.value;
-
-    const badgeOrig = document.getElementById('iata-badge-origin');
-    const badgeDest = document.getElementById('iata-badge-dest');
-    if (badgeOrig) badgeOrig.textContent = originSel.value;
-    if (badgeDest) badgeDest.textContent = destSel.value;
-
-    if (window.aeroAudio) window.aeroAudio.playClick();
-    this.executeSkyscannerSearch();
+    destSel.value = tmp;
+    this.searchState.selectedAirlines = null;
+    this.executeCorridorSearch();
   }
 
-  quickSelectCorridor(origin, destination) {
-    const originSel = document.getElementById('search-origin');
-    const destSel = document.getElementById('search-destination');
-    if (originSel) {
-      originSel.value = origin;
-      const badge = document.getElementById('iata-badge-origin');
-      if (badge) badge.textContent = origin;
-      this.skyscannerState.origin = origin;
-    }
-    if (destSel) {
-      destSel.value = destination;
-      const badge = document.getElementById('iata-badge-dest');
-      if (badge) badge.textContent = destination;
-      this.skyscannerState.destination = destination;
-    }
-    if (window.aeroAudio) window.aeroAudio.playClick();
-    this.executeSkyscannerSearch();
-  }
-
-  toggleSearchHero() {
-    const hero = document.getElementById('skyscanner-search-section');
-    if (!hero) return;
-    hero.scrollIntoView({ behavior: 'smooth' });
-    const originSel = document.getElementById('search-origin');
-    if (originSel) originSel.focus();
-  }
-
-  executeSkyscannerSearch() {
-    if (window.aeroAudio) window.aeroAudio.playClick();
-
-    const originSel = document.getElementById('search-origin');
-    const destSel = document.getElementById('search-destination');
+  selectSearchDate(isoDate, returnIsoDate) {
     const departInput = document.getElementById('search-date-depart');
-    const directOnlyBox = document.getElementById('search-direct-only');
-
-    const origin = originSel ? originSel.value : 'DEL';
-    const dest = destSel ? destSel.value : 'BOM';
-    const departDate = departInput ? departInput.value : '';
-    const directOnly = directOnlyBox ? directOnlyBox.checked : true;
-
-    this.skyscannerState.origin = origin;
-    this.skyscannerState.destination = dest;
-    this.skyscannerState.departDate = departDate;
-    this.skyscannerState.directOnly = directOnly;
-
-    // Update Summary Banner
-    const summaryRoute = document.getElementById('summary-route-text');
-    const summaryMeta = document.getElementById('summary-meta-text');
-    if (summaryRoute) {
-      const origText = originSel ? originSel.options[originSel.selectedIndex]?.text.split('—')[0].trim() : origin;
-      const destText = destSel ? destSel.options[destSel.selectedIndex]?.text.split('—')[0].trim() : dest;
-      summaryRoute.textContent = `${origText} ➔ ${destText}`;
+    const retInput = document.getElementById('search-date-return');
+    if (departInput) departInput.value = isoDate;
+    if (retInput && returnIsoDate && this.searchState.tripType === 'round') {
+      retInput.value = returnIsoDate;
     }
-    if (summaryMeta) {
-      const friendlyDate = departDate ? new Date(departDate).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' }) : 'Tomorrow';
-      summaryMeta.textContent = `${friendlyDate} • 1 Adult • Economy Class • ${directOnly ? 'Direct Non-Stop Priority' : 'All Flight Paths'}`;
+    this.syncDepartReturnConstraints();
+    this.executeCorridorSearch();
+  }
+
+  recalcBoardingPolicy() {
+    const input = document.getElementById('boarding-calc-dep-time');
+    const textEl = document.getElementById('desktop-hud-countdown-text');
+    if (!input || !textEl) return;
+
+    const [hStr, mStr] = (input.value || '09:00').split(':');
+    const depMins = Number(hStr) * 60 + Number(mStr);
+    const fmt = (total) => {
+      const mNorm = ((total % 1440) + 1440) % 1440;
+      let h = Math.floor(mNorm / 60);
+      const m = mNorm % 60;
+      const ampm = h >= 12 ? 'PM' : 'AM';
+      h = h % 12 || 12;
+      return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')} ${ampm}`;
+    };
+
+    textEl.innerHTML = `
+      <div>Bag drop closes: <strong>${fmt(depMins - 60)}</strong></div>
+      <div>Boarding opens: <strong>${fmt(depMins - 45)}</strong></div>
+      <div>Gate closes: <strong style="color:#dc2626;">${fmt(depMins - 20)}</strong></div>
+    `;
+  }
+
+  onTravelFilterChange() {
+    const stopsSel = document.getElementById('filter-stops-select');
+    const timeSel = document.getElementById('filter-time-select');
+    const slider = document.getElementById('filter-min-conv');
+    const label = document.getElementById('filter-conv-label');
+
+    if (stopsSel) this.searchState.stopsFilter = stopsSel.value;
+    if (timeSel) this.searchState.timeFilter = timeSel.value;
+    if (slider) {
+      this.searchState.minConvenience = Number(slider.value);
+      if (label) label.textContent = Number(slider.value) === 0 ? 'All (0+)' : `${slider.value}+`;
+    }
+    this.searchState.digiYatraOnly = Boolean(document.getElementById('filter-digiyatra-only')?.checked);
+
+    const checkboxes = Array.from(document.querySelectorAll('.airline-filter-cb'));
+    const checkedAirlines = checkboxes.filter((c) => c.checked).map((c) => c.value);
+    this.searchState.selectedAirlines = checkboxes.length > 0 && checkedAirlines.length < checkboxes.length ? checkedAirlines : null;
+
+    if (this.lastSearchData) {
+      this.renderDateStrip(this.lastSearchData);
+      this.renderAirlinesSidebar(this.lastSearchData);
+    }
+    this.renderFlightCards();
+  }
+
+  resetSearchFilters() {
+    this.searchState.stopsFilter = 'all';
+    this.searchState.timeFilter = 'all';
+    this.searchState.minConvenience = 0;
+    this.searchState.digiYatraOnly = false;
+    this.searchState.selectedAirlines = null;
+
+    const stopsSel = document.getElementById('filter-stops-select');
+    const timeSel = document.getElementById('filter-time-select');
+    const slider = document.getElementById('filter-min-conv');
+    const label = document.getElementById('filter-conv-label');
+    const dy = document.getElementById('filter-digiyatra-only');
+    if (stopsSel) stopsSel.value = 'all';
+    if (timeSel) timeSel.value = 'all';
+    if (slider) slider.value = 0;
+    if (label) label.textContent = 'All (0+)';
+    if (dy) dy.checked = false;
+    document.querySelectorAll('.airline-filter-cb').forEach((c) => { c.checked = true; });
+    if (this.lastSearchData) {
+      this.renderDateStrip(this.lastSearchData);
+      this.renderAirlinesSidebar(this.lastSearchData);
+    }
+    this.renderFlightCards();
+  }
+
+  toggleCarrierDetails(idx) {
+    const el = document.getElementById(`flight-details-${idx}`);
+    if (el) el.style.display = el.style.display === 'none' ? 'block' : 'none';
+  }
+
+  async saveRealFlightToWatchlist(flightIdx) {
+    const list = this.getActiveFlightsPool();
+    const f = list[flightIdx];
+    if (!f) return;
+    try {
+      await this.apiPost('/api/flights', {
+        flightNumber: f.flightNumber,
+        airline: f.airline,
+        origin: f.origin?.code || this.searchState.origin,
+        destination: f.destination?.code || this.searchState.destination,
+        departureTime: f.departureTime,
+        arrivalTime: f.arrivalTime,
+        status: 'Scheduled'
+      });
+      this.showToast(`Saved ${f.flightNumber} (${f.departureTime}) to Watchlist.`);
+    } catch (err) {
+      this.showToast(`Could not save: ${err.message}`);
+    }
+  }
+
+  async executeCorridorSearch() {
+    this.syncDepartReturnConstraints();
+    const origin = document.getElementById('search-origin')?.value || 'DEL';
+    const destination = document.getElementById('search-destination')?.value || 'BOM';
+    const departDate = document.getElementById('search-date-depart')?.value || '';
+    const returnDate = this.searchState.tripType === 'round' ? document.getElementById('search-date-return')?.value : '';
+    const cabinRaw = document.getElementById('search-cabin-class')?.value || '1-economy';
+    const [adultsStr, cabin] = cabinRaw.split('-');
+
+    this.searchState = { ...this.searchState, origin, destination, departDate, returnDate, cabin };
+
+    const container = document.getElementById('roster-cards-container');
+    if (container) {
+      container.innerHTML = `<div class="travel-card" style="padding:36px; text-align:center; color:#475569;"><strong>Fetching live schedules & fares from Google Flights for ${origin} ➔ ${destination}...</strong><div style="font-size:12px; color:#64748b; margin-top:4px;">Loading 7-day calendar strip & live airport METAR weather</div></div>`;
     }
 
-    // Render 7-Day Fare Carousel Strip
-    this.renderFareDateStrip(departDate);
+    try {
+      const data = await this.apiGet('/api/search', {
+        origin,
+        destination,
+        departDate,
+        returnDate,
+        tripType: this.searchState.tripType,
+        adults: adultsStr,
+        cabin,
+        fareType: this.searchState.fareType
+      });
+      this.lastSearchData = data;
+      this.renderCorridorSearchResults(data);
+    } catch (err) {
+      if (container) {
+        container.innerHTML = `<div class="travel-card" style="padding:20px; color:#dc2626;">Could not load live flights (${err.message}).</div>`;
+      }
+    }
+  }
 
-    // Filter or synthesize competitive flights for this corridor
-    let matched = this.flights.filter(f => {
-      const origMatch = f.origin?.code === origin || (f.origin?.city && f.origin.city.toUpperCase().includes(origin));
-      const destMatch = f.destination?.code === dest || (f.destination?.city && f.destination.city.toUpperCase().includes(dest));
-      return origMatch && destMatch;
+  renderDateStrip(data) {
+    const stripEl = document.getElementById('mmt-date-strip');
+    if (!stripEl || !Array.isArray(data?.sevenDayStrip)) return;
+    const isNonstopMode = this.searchState.stopsFilter === '0';
+
+    stripEl.innerHTML = data.sevenDayStrip
+      .map((d) => {
+        const isSelected = d.isoDate === data.departDate;
+        const retAttr = d.returnIsoDate ? `'${d.returnIsoDate}'` : 'null';
+        const cellPrice = isNonstopMode ? (d.nonstopMinPriceInr ?? null) : d.minPriceInr;
+        const cellDip = isNonstopMode ? d.isNonstopCheapest : d.isCheapest;
+        return `
+          <button type="button" class="mmt-date-cell ${isSelected ? 'active' : ''} ${cellDip ? 'dip' : ''}" onclick="window.aeroApp.selectSearchDate('${d.isoDate}', ${retAttr})">
+            <div class="mmt-date-day">${d.dayLabel}</div>
+            <div class="mmt-date-price">${cellPrice != null ? `₹${cellPrice.toLocaleString('en-IN')}` : '—'}</div>
+          </button>
+        `;
+      })
+      .join('');
+  }
+
+  renderAirlinesSidebar(data) {
+    const airlinesListEl = document.getElementById('filter-airlines-list');
+    if (!airlinesListEl || !data) return;
+
+    const legPool = this.searchState.activeLeg === 'return' && data.tripType === 'round'
+      ? [...(data.returnFlights || [])]
+      : [...(data.flights || [])];
+    const scopedPool = this.searchState.stopsFilter === '0'
+      ? legPool.filter((f) => f.stops === 0)
+      : (this.searchState.stopsFilter === '1' ? legPool.filter((f) => f.stops <= 1) : legPool);
+
+    const counts = new Map();
+    scopedPool.forEach((f) => {
+      const primary = f.airline.split(' and ')[0].split(',')[0].trim();
+      counts.set(primary, (counts.get(primary) || 0) + 1);
     });
+    const uniqueAirlines = [...counts.entries()].sort((a, b) => b[1] - a[1]);
+    const extraCarriers = (data.allRouteAirlines || [])
+      .map((a) => a.name)
+      .filter((name) => name && !counts.has(name));
 
-    // If fewer than 2 flights exist in seed for this exact corridor, dynamically generate realistic competitive options
-    if (matched.length < 2) {
-      const isDomestic = !['DXB', 'LHR', 'JFK', 'SIN'].includes(origin) && !['DXB', 'LHR', 'JFK', 'SIN'].includes(dest);
-      const baseFare = isDomestic ? 4350 : 38500;
+    airlinesListEl.innerHTML = `<div style="font-size:12px; font-weight:700; color:#0f172a; margin-bottom:4px;">Airlines (${uniqueAirlines.length})</div>` +
+      uniqueAirlines
+        .map(([name, count]) => {
+          const isChecked = !this.searchState.selectedAirlines || this.searchState.selectedAirlines.includes(name);
+          return `
+            <label style="display:flex; align-items:center; justify-content:space-between; gap:8px; font-size:12.5px; color:#334155; cursor:pointer;">
+              <span style="display:flex; align-items:center; gap:8px;">
+                <input type="checkbox" class="airline-filter-cb" value="${name}" ${isChecked ? 'checked' : ''} onchange="window.aeroApp.onTravelFilterChange()" />
+                <span>${name}</span>
+              </span>
+              <span style="font-size:11px; font-family:'JetBrains Mono', monospace; color:#64748b;">${count}</span>
+            </label>
+          `;
+        })
+        .join('') +
+      (extraCarriers.length && this.searchState.stopsFilter !== '0'
+        ? `<div style="font-size:10.5px; color:#64748b; margin-top:4px; line-height:1.4;">Also listed on corridor: ${extraCarriers.join(', ')}</div>`
+        : '');
+  }
 
-      const approxDistances = {
-        'DEL-BOM': 1150, 'BOM-DEL': 1150,
-        'DEL-BLR': 1740, 'BLR-DEL': 1740,
-        'BOM-BLR': 840,  'BLR-BOM': 840,
-        'BOM-GOI': 435,  'GOI-BOM': 435,
-        'DEL-HYD': 1260, 'HYD-DEL': 1260,
-        'DEL-CCU': 1310, 'CCU-DEL': 1310,
-        'DEL-MAA': 1760, 'MAA-DEL': 1760,
-        'BLR-MAA': 290,  'MAA-BLR': 290,
-        'BOM-DXB': 1930, 'DXB-BOM': 1930,
-        'DEL-DXB': 2200, 'DXB-DEL': 2200,
-        'DEL-LHR': 6710, 'LHR-DEL': 6710,
-        'MAA-SIN': 2920, 'SIN-MAA': 2920,
-        'DEL-SIN': 4150, 'SIN-DEL': 4150
+  updateSummaryAndSortMetrics(data, activeFlights) {
+    const elHeadPrice = document.getElementById('summary-head-price');
+    const elMeta = document.getElementById('summary-meta-text');
+    const priced = activeFlights.filter((f) => f.priceInr != null);
+    const cheapestInr = priced.length ? Math.min(...priced.map((f) => f.priceInr)) : null;
+    const fastestFlight = activeFlights.length
+      ? [...activeFlights].sort((a, b) => (a.durationMinutes || 9999) - (b.durationMinutes || 9999))[0]
+      : null;
+    const bestFlight = activeFlights.length
+      ? [...activeFlights].sort((a, b) => {
+          const sA = (a.convenienceScore || 0) * 120 - (a.priceInr || 99999) * 0.01 - (a.durationMinutes || 0) * 2;
+          const sB = (b.convenienceScore || 0) * 120 - (b.priceInr || 99999) * 0.01 - (b.durationMinutes || 0) * 2;
+          return sB - sA;
+        })[0]
+      : null;
+
+    const modeTag = this.searchState.stopsFilter === '0'
+      ? ' • Nonstop'
+      : (data.tripType === 'round' && this.searchState.activeLeg === 'outbound' ? ' (Round Trip)' : '');
+
+    if (elHeadPrice) {
+      elHeadPrice.textContent = cheapestInr != null
+        ? `From ₹${cheapestInr.toLocaleString('en-IN')}${modeTag}`
+        : (activeFlights.length === 0 ? 'Not Operational' : 'Check Airline');
+    }
+
+    if (elMeta) {
+      const dLabel = data.departDate ? new Date(`${data.departDate}T00:00:00Z`).toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' }) : '';
+      const retLabel = data.returnDate ? ` – ${new Date(`${data.returnDate}T00:00:00Z`).toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' })}` : '';
+      const paxLabel = `${data.adults} Adult${data.adults > 1 ? 's' : ''}, ${data.cabin === 'business' ? 'Business' : 'Economy'}`;
+      const scopeWord = this.searchState.stopsFilter === '0' ? 'nonstop itineraries' : 'live itineraries';
+      elMeta.textContent = `${dLabel}${retLabel} • ${paxLabel} • ${activeFlights.length} ${scopeWord}${data.distanceKm ? ` • ${data.distanceKm.toLocaleString('en-IN')} km` : ''} • Lowest multi-OTA fares via Google Flights`;
+    }
+
+    const set = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
+    set('sort-val-best', bestFlight?.priceInr != null ? `₹${bestFlight.priceInr.toLocaleString('en-IN')} • ${bestFlight.convenienceScore || '—'}/100` : (bestFlight ? `${bestFlight.convenienceScore || '—'}/100` : '—'));
+    set('sort-val-cheapest', cheapestInr != null ? `₹${cheapestInr.toLocaleString('en-IN')}` : '—');
+    set('sort-val-fastest', fastestFlight?.duration || '—');
+  }
+
+  renderCorridorSearchResults(data) {
+    if (!data) return;
+
+    const elRoute = document.getElementById('summary-route-text');
+    if (elRoute) {
+      elRoute.textContent = data.tripType === 'round'
+        ? `Round Trip: ${data.origin.city} (${data.origin.code}) ↔ ${data.destination.city} (${data.destination.code})`
+        : `Flights from ${data.origin.city} (${data.origin.code}) to ${data.destination.city} (${data.destination.code})`;
+    }
+
+    // Round Trip Leg Switcher
+    const legBar = document.getElementById('round-trip-leg-bar');
+    const legNote = document.getElementById('round-trip-leg-note');
+    if (legBar) {
+      if (data.tripType === 'round') {
+        legBar.style.display = 'flex';
+        document.getElementById('btn-leg-outbound').textContent = `Outbound: ${data.origin.code} ➔ ${data.destination.code} (${data.flights?.length || 0})`;
+        document.getElementById('btn-leg-return').textContent = `Return: ${data.destination.code} ➔ ${data.origin.code} (${data.returnFlights?.length || 0})`;
+        if (legNote) legNote.textContent = 'Outbound fares reflect full round-trip total.';
+      } else {
+        legBar.style.display = 'none';
+      }
+    }
+
+    this.renderDateStrip(data);
+
+    const otaLinksEl = document.getElementById('ota-links-container');
+    if (otaLinksEl && data.verifyLinks) {
+      otaLinksEl.innerHTML = `
+        <a href="${data.verifyLinks.googleFlights}" target="_blank" rel="noopener noreferrer" class="sky-btn-primary" style="padding:6px 12px; font-size:12px;">Google Flights ↗</a>
+        <a href="${data.verifyLinks.makemytrip}" target="_blank" rel="noopener noreferrer" class="sky-btn-outline">MakeMyTrip ↗</a>
+        <a href="${data.verifyLinks.goibibo}" target="_blank" rel="noopener noreferrer" class="sky-btn-outline">Goibibo ↗</a>
+        <a href="${data.verifyLinks.skyscanner}" target="_blank" rel="noopener noreferrer" class="sky-btn-outline">Skyscanner ↗</a>
+      `;
+    }
+
+    const wxBox = document.getElementById('search-weather-box');
+    if (wxBox) {
+      const renderWx = (code, w) => {
+        if (!w) return `<div><strong>${code}:</strong> Observation unavailable</div>`;
+        const lowVis = w.flightCategory === 'LIFR' || w.flightCategory === 'IFR' || (w.visibilitySm != null && w.visibilitySm < 2);
+        const advisory = lowVis ? 'Low visibility — monitor delays' : 'Clear flying weather';
+        return `
+          <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; padding:8px 10px;">
+            <div style="display:flex; justify-content:space-between; align-items:center;">
+              <strong>${code} (${w.icao})</strong>
+              <span class="sky-tag ${lowVis ? '' : 'green'}" style="${lowVis ? 'background:#fef3c7; color:#b45309;' : ''}">${w.flightCategory || 'VFR'}</span>
+            </div>
+            <div style="margin-top:3px; color:#334155;">${w.tempC ?? '—'}°C • Wind ${w.windDir ?? '—'}°/${w.windKts ?? '—'}kt • Vis ${w.visibilitySm ?? '—'} SM</div>
+            <div style="margin-top:2px; font-size:11px; color:${lowVis ? '#b45309' : '#059669'};">${advisory}</div>
+          </div>
+        `;
       };
-      const key = `${origin}-${dest}`;
-      const dist = approxDistances[key] || (isDomestic ? 1050 : 3600);
-      let durationMinutes = 70;
-      if (dist < 450) durationMinutes = Math.round(45 + (dist / 11.5));
-      else if (dist < 1500) durationMinutes = Math.round(38 + (dist / 12.8));
-      else durationMinutes = Math.round(35 + (dist / 13.2));
-      durationMinutes = Math.max(45, durationMinutes);
+      wxBox.innerHTML = renderWx(data.origin.code, data.originWeather) + renderWx(data.destination.code, data.destinationWeather);
+    }
 
-      const durationHours = Math.floor(durationMinutes / 60);
-      const durationMins = durationMinutes % 60;
-      const durationStr = `${durationHours}h ${durationMins.toString().padStart(2, '0')}m`;
+    this.renderAirlinesSidebar(data);
 
-      const computeArr = (depStr, durMins) => {
-        const [timePart, ampm] = depStr.split(' ');
-        let [h, m] = timePart.split(':').map(Number);
-        if (ampm === 'PM' && h !== 12) h += 12;
-        if (ampm === 'AM' && h === 12) h = 0;
-        const total = (h * 60 + m + durMins) % 1440;
-        let arrH = Math.floor(total / 60);
-        const arrM = total % 60;
-        const p = arrH >= 12 ? 'PM' : 'AM';
-        arrH = arrH % 12 || 12;
-        return `${arrH.toString().padStart(2, '0')}:${arrM.toString().padStart(2, '0')} ${p}`;
-      };
+    const adsbSection = document.getElementById('live-corridor-adsb-section');
+    if (adsbSection) {
+      const airborne = data.liveAirborneOnRoute || [];
+      if (airborne.length > 0) {
+        adsbSection.innerHTML = `
+          <div class="travel-card" style="padding:14px 18px; border-left:4px solid #059669;">
+            <div style="font-size:12px; font-weight:700; color:#047857; margin-bottom:8px;">
+              LIVE IN THE AIR RIGHT NOW (${airborne.length} ADS-B Verified on ${data.origin.code} ↔ ${data.destination.code})
+            </div>
+            <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(260px, 1fr)); gap:10px;">
+              ${airborne.map((f) => `
+                <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; padding:10px 12px; display:flex; justify-content:space-between; align-items:center; gap:8px;">
+                  <div>
+                    <div style="font-weight:700; color:#0f172a;">${f.flightNumber} <span style="font-size:11px; color:#0062e3;">${f.origin?.code} ➔ ${f.destination?.code}</span></div>
+                    <div style="font-size:11.5px; color:#475569;">${f.airline} • ${f.aircraft} ${f.registration ? `(${f.registration})` : ''}</div>
+                    <div style="font-size:11px; font-family:'JetBrains Mono', monospace; color:#059669;">${(f.altitude || 0).toLocaleString()} ft • ${f.speed || 0} kts • ETA ${f.arrivalTime || '—'} IST</div>
+                  </div>
+                  <div style="display:flex; flex-direction:column; gap:4px;">
+                    <button type="button" class="sky-btn-primary" style="padding:5px 10px; font-size:11px;" onclick="window.aeroApp.trackOnRadar('${f.id}')">Track</button>
+                    <a href="${f.verifyLinks?.flightradar24 || 'https://www.flightradar24.com'}" target="_blank" rel="noopener noreferrer" class="sky-btn-outline" style="padding:4px 8px; font-size:10px;">FR24 ↗</a>
+                  </div>
+                </div>
+              `).join('')}
+            </div>
+          </div>
+        `;
+      } else {
+        adsbSection.innerHTML = '';
+      }
+    }
 
-      const synthTemplates = [
-        { airline: 'IndiGo', code: '6E', no: '2041', dep: '06:10 AM', arr: computeArr('06:10 AM', durationMinutes), price: baseFare, score: 94, gate: '24B', legroom: true, wifi: false, digi: true },
-        { airline: 'Air India', code: 'AI', no: '887', dep: '09:35 AM', arr: computeArr('09:35 AM', durationMinutes), price: baseFare + 520, score: 96, gate: '16', legroom: true, wifi: true, digi: true },
-        { airline: 'Akasa Air', code: 'QP', no: '1102', dep: '02:40 PM', arr: computeArr('02:40 PM', durationMinutes), price: baseFare - 390, score: 90, gate: '08', legroom: false, wifi: false, digi: true },
-        { airline: 'Vistara', code: 'UK', no: '993', dep: '07:15 PM', arr: computeArr('07:15 PM', durationMinutes), price: baseFare + 850, score: 98, gate: '29', legroom: true, wifi: true, digi: true },
-        { airline: 'SpiceJet', code: 'SG', no: '422', dep: '10:25 PM', arr: computeArr('10:25 PM', durationMinutes), price: baseFare - 550, score: 88, gate: '12', legroom: false, wifi: false, digi: false }
-      ];
-
-      const synthFlights = synthTemplates.map((t, idx) => ({
-        id: `fl-dyn-${origin.toLowerCase()}-${dest.toLowerCase()}-${idx}`,
-        flightNumber: `${t.code}-${t.no}`,
-        airline: t.airline,
-        airlineCode: t.code,
-        flightType: isDomestic ? 'domestic' : 'international',
-        origin: { code: origin, name: `${origin} International`, city: origin },
-        destination: { code: dest, name: `${dest} International`, city: dest },
-        aircraft: isDomestic ? 'Airbus A321neo' : 'Boeing 787-9 Dreamliner',
-        departureTime: t.dep,
-        arrivalTime: t.arr,
-        duration: durationStr,
-        durationMinutes,
-        stops: 0,
-        stopDetails: 'Direct Non-stop',
-        status: idx === 0 ? 'Boarding' : 'On Schedule',
-        terminal: 'T2',
-        gate: t.gate,
-        baggageClaim: 'Belt 4',
-        progress: 0.0,
-        altitude: 0,
-        speed: 0,
-        basePrice: t.price,
-        currentPrice: t.price,
-        currency: 'INR',
-        seatsAvailable: 18 + idx * 4,
-        rating: 4.6,
-        amenities: {
-          wifi: t.wifi,
-          extraLegroom: t.legroom,
-          meals: 'Complimentary Hot Gourmet Meal',
-          power: true,
-          usb: true,
-          digiYatra: t.digi,
-          baggage: isDomestic ? '15kg Check-in + 7kg Cabin' : '30kg Check-in + 7kg Cabin'
-        },
-        convenienceScore: t.score,
-        convenienceHighlights: ['DigiYatra Biometric Fast-Track', 'Punctual Non-Stop', 'Great Value Fare']
-      }));
-
-      // Merge unique matched and synth flights
-      const existingIds = new Set(matched.map(m => m.id));
-      synthFlights.forEach(sf => {
-        if (!existingIds.has(sf.id)) matched.push(sf);
+    if ((data.totalResults || 0) === 0) {
+      this.showNotOperationalDialog({
+        title: 'Flight Not Operational',
+        message: `No scheduled flights are currently operational on ${data.origin.code} ➔ ${data.destination.code} for ${data.departDate}.`
       });
     }
 
-    this.skyscannerFlights = matched;
-    this.renderSkyscannerResults();
+    this.renderFlightCards();
   }
 
-  renderFareDateStrip(baseDateStr) {
-    const container = document.getElementById('fare-date-strip');
-    if (!container) return;
+  getActiveFlightsPool() {
+    const data = this.lastSearchData;
+    if (!data) return [];
+    const basePool = this.searchState.activeLeg === 'return' && data.tripType === 'round'
+      ? [...(data.returnFlights || [])]
+      : [...(data.flights || [])];
 
-    const baseDate = baseDateStr ? new Date(baseDateStr) : new Date();
-    if (isNaN(baseDate.getTime())) baseDate.setTime(Date.now() + 86400000);
+    let list = basePool.filter((f) => (f.convenienceScore || 0) >= this.searchState.minConvenience);
 
-    const baseFare = this.skyscannerFlights[0]?.currentPrice || 4350;
-
-    // Daily price volatility multipliers for 7 days (-3 days to +3 days)
-    const deltas = [-3, -2, -1, 0, 1, 2, 3];
-    const multipliers = [1.08, 0.94, 0.98, 1.0, 1.15, 1.22, 1.04];
-
-    container.innerHTML = deltas.map((delta, i) => {
-      const d = new Date(baseDate);
-      d.setDate(d.getDate() + delta);
-      const isSelected = delta === this.skyscannerState.activeDateOffset;
-      const dayName = d.toLocaleDateString('en-US', { weekday: 'short' });
-      const dayNum = d.toLocaleDateString('en-US', { day: 'numeric', month: 'short' });
-      const price = Math.round(baseFare * multipliers[i]);
-
-      return `
-        <div class="fare-date-pill ${isSelected ? 'active' : ''}" onclick="window.aeroApp.selectFareDateOffset(${delta}, '${d.toISOString().split('T')[0]}')">
-          <span class="fare-date-day">${dayName}</span>
-          <span class="fare-date-num">${dayNum}</span>
-          <span class="fare-date-price">₹${price.toLocaleString('en-IN')}</span>
-        </div>
-      `;
-    }).join('');
-  }
-
-  selectFareDateOffset(offset, dateStr) {
-    this.skyscannerState.activeDateOffset = offset;
-    this.skyscannerState.departDate = dateStr;
-    const dateInput = document.getElementById('search-date-depart');
-    if (dateInput) dateInput.value = dateStr;
-    if (window.aeroAudio) window.aeroAudio.playClick();
-    this.executeSkyscannerSearch();
-  }
-
-  setSortTab(tab) {
-    this.skyscannerState.activeSortTab = tab;
-    ['cheapest', 'best', 'fastest'].forEach(t => {
-      const el = document.getElementById(`tab-sort-${t}`);
-      if (el) {
-        if (t === tab) el.classList.add('active');
-        else el.classList.remove('active');
-      }
-    });
-    if (window.aeroAudio) window.aeroAudio.playClick();
-    this.renderSkyscannerResults();
-  }
-
-  calculateBoardingTimes(departureTimeStr) {
-    if (!departureTimeStr) return { boardingTime: '06:15 AM', gateCloseTime: '06:40 AM', departureTime: '07:00 AM' };
-    try {
-      const parts = departureTimeStr.trim().split(' ');
-      const [hoursRaw, minsRaw] = parts[0].split(':').map(Number);
-      const period = parts[1] ? parts[1].toUpperCase() : 'AM';
-      let hours = hoursRaw;
-      if (period === 'PM' && hours !== 12) hours += 12;
-      if (period === 'AM' && hours === 12) hours = 0;
-
-      const depMinutes = hours * 60 + minsRaw;
-      let boardMinutes = depMinutes - 45;
-      if (boardMinutes < 0) boardMinutes += 1440;
-      let gateCloseMinutes = depMinutes - 20;
-      if (gateCloseMinutes < 0) gateCloseMinutes += 1440;
-
-      const formatTime = (totalMins) => {
-        let h = Math.floor(totalMins / 60) % 24;
-        const m = totalMins % 60;
-        const p = h >= 12 ? 'PM' : 'AM';
-        if (h > 12) h -= 12;
-        if (h === 0) h = 12;
-        return `${h.toString().padStart(2, '0')}:${m.toString().padStart(2, '0')} ${p}`;
-      };
-
-      return {
-        boardingTime: formatTime(boardMinutes),
-        gateCloseTime: formatTime(gateCloseMinutes),
-        departureTime: departureTimeStr
-      };
-    } catch(e) {
-      return { boardingTime: '06:15 AM', gateCloseTime: '06:40 AM', departureTime: departureTimeStr || '07:00 AM' };
-    }
-  }
-
-  updateDesktopBoardingHUD(flight) {
-    if (!flight) return;
-    const times = this.calculateBoardingTimes(flight.departureTime);
-
-    const elFlightNo = document.getElementById('desktop-hud-flight-num');
-    const elCorridor = document.getElementById('desktop-hud-corridor');
-    const elBoardTime = document.getElementById('desktop-hud-boarding-time');
-
-    if (elFlightNo) elFlightNo.textContent = flight.flightNumber;
-    if (elCorridor) elCorridor.textContent = `${flight.origin?.code} ➔ ${flight.destination?.code} • Terminal ${flight.terminal || 'T2'} • Gate ${flight.gate || '24B'}`;
-    if (elBoardTime) elBoardTime.textContent = `${times.boardingTime} IST`;
-
-    this.startDesktopBoardingCountdown(times.boardingTime, times.gateCloseTime);
-  }
-
-  startDesktopBoardingCountdown(boardingTimeStr, gateCloseTimeStr) {
-    if (this.boardingCountdownTimer) clearInterval(this.boardingCountdownTimer);
-
-    const elCountdown = document.getElementById('desktop-hud-countdown-text');
-    if (!elCountdown) return;
-
-    // Dynamic ticking countdown (for responsive desktop avionics display)
-    let secondsRemaining = 42 * 60 + 15; // 42 mins 15 secs simulation baseline
-    this.boardingCountdownTimer = setInterval(() => {
-      secondsRemaining--;
-      if (secondsRemaining <= 0) {
-        elCountdown.textContent = '● GATE OPEN — BOARDING ACTIVE (Zone 2)';
-        elCountdown.parentElement.style.background = 'rgba(255, 215, 0, 0.18)';
-        elCountdown.style.color = 'var(--fr24-yellow)';
-        return;
-      }
-      const mins = Math.floor(secondsRemaining / 60);
-      const secs = secondsRemaining % 60;
-      elCountdown.textContent = `Boarding starts in ${mins}m ${secs.toString().padStart(2, '0')}s`;
-    }, 1000);
-  }
-
-  renderSkyscannerResults() {
-    let pool = [...(this.skyscannerFlights.length > 0 ? this.skyscannerFlights : this.flights)];
-
-    // Apply stops filter
-    if (this.filters.stops !== 'all' && this.filters.stops !== undefined) {
-      const stopsNum = parseInt(this.filters.stops, 10);
-      pool = pool.filter(f => (f.stops || 0) === stopsNum);
+    if (this.searchState.stopsFilter === '0') {
+      list = list.filter((f) => f.stops === 0);
+    } else if (this.searchState.stopsFilter === '1') {
+      list = list.filter((f) => f.stops <= 1);
     }
 
-    // Apply time of day filter
-    if (this.filters.timeOfDay && this.filters.timeOfDay !== 'all') {
-      pool = pool.filter(f => {
-        const timeStr = f.departureTime || '';
-        const isPM = timeStr.includes('PM');
-        let hour = parseInt(timeStr.split(':')[0], 10) || 0;
-        if (isPM && hour !== 12) hour += 12;
-        if (!isPM && hour === 12) hour = 0;
-
-        if (this.filters.timeOfDay === 'morning') return hour >= 5 && hour < 12;
-        if (this.filters.timeOfDay === 'afternoon') return hour >= 12 && hour < 17;
-        if (this.filters.timeOfDay === 'evening') return hour >= 17 && hour < 22;
-        if (this.filters.timeOfDay === 'night') return hour >= 22 || hour < 5;
+    if (this.searchState.timeFilter !== 'all') {
+      list = list.filter((f) => {
+        const m = f.departureMinutes || 0;
+        if (this.searchState.timeFilter === 'morning') return m >= 300 && m < 720;
+        if (this.searchState.timeFilter === 'afternoon') return m >= 720 && m < 1020;
+        if (this.searchState.timeFilter === 'evening') return m >= 1020 && m < 1320;
+        if (this.searchState.timeFilter === 'night') return m >= 1320 || m < 300;
         return true;
       });
     }
 
-    // Apply convenience score filter
-    if (this.filters.minConvenience) {
-      pool = pool.filter(f => (f.convenienceScore || 70) >= Number(this.filters.minConvenience));
+    if (this.searchState.digiYatraOnly) {
+      list = list.filter((f) => f.digiYatra);
     }
 
-    // Apply amenities filter
-    if (this.filters.wifi) pool = pool.filter(f => f.amenities?.wifi === true);
-    if (this.filters.extraLegroom) pool = pool.filter(f => f.amenities?.extraLegroom === true);
-    if (this.filters.digiYatra) pool = pool.filter(f => f.amenities?.digiYatra === true);
-
-    // Apply Active Value Sort Tab
-    if (this.skyscannerState.activeSortTab === 'cheapest') {
-      pool.sort((a, b) => a.currentPrice - b.currentPrice);
-    } else if (this.skyscannerState.activeSortTab === 'best') {
-      pool.sort((a, b) => (b.convenienceScore || 0) - (a.convenienceScore || 0));
-    } else if (this.skyscannerState.activeSortTab === 'fastest') {
-      pool.sort((a, b) => (a.durationMinutes || 120) - (b.durationMinutes || 120));
+    if (this.searchState.selectedAirlines) {
+      list = list.filter((f) => this.searchState.selectedAirlines.includes(f.airline.split(' and ')[0].split(',')[0].trim()));
     }
 
-    // Update Value Sort Tabs Metrics
-    if (pool.length > 0) {
-      const cheapest = [...pool].sort((a, b) => a.currentPrice - b.currentPrice)[0];
-      const best = [...pool].sort((a, b) => (b.convenienceScore || 0) - (a.convenienceScore || 0))[0];
-      const fastest = [...pool].sort((a, b) => (a.durationMinutes || 120) - (b.durationMinutes || 120))[0];
-
-      const elMetricCheap = document.getElementById('tab-metric-cheapest');
-      const elMetricBest = document.getElementById('tab-metric-best');
-      const elMetricFast = document.getElementById('tab-metric-fastest');
-
-      if (elMetricCheap) elMetricCheap.textContent = `₹${this.calculateDiscountedPrice(cheapest.currentPrice).toLocaleString('en-IN')}`;
-      if (elMetricBest) elMetricBest.textContent = `${best.convenienceScore}/100`;
-      if (elMetricFast) elMetricFast.textContent = fastest.duration;
-
-      // Update Desktop Boarding HUD for top flight
-      this.updateDesktopBoardingHUD(pool[0]);
+    if (this.searchState.sortBy === 'cheapest') {
+      list.sort((a, b) => (a.priceInr ?? 9999999) - (b.priceInr ?? 9999999));
+    } else if (this.searchState.sortBy === 'fastest') {
+      list.sort((a, b) => (a.durationMinutes || 9999) - (b.durationMinutes || 9999));
+    } else {
+      list.sort((a, b) => {
+        const sA = (a.convenienceScore || 0) * 120 - (a.priceInr || 99999) * 0.01 - (a.durationMinutes || 0) * 2;
+        const sB = (b.convenienceScore || 0) * 120 - (b.priceInr || 99999) * 0.01 - (b.durationMinutes || 0) * 2;
+        return sB - sA;
+      });
     }
 
-    // Update Results Count Badge
-    const countBadge = document.getElementById('results-count-badge');
-    if (countBadge) {
-      countBadge.textContent = `${pool.length} Flights Available`;
-    }
-
-    this.renderSkyscannerFlightCards(pool);
+    return list;
   }
 
-  renderSkyscannerFlightCards(flightsList) {
+  renderFlightCards() {
+    const data = this.lastSearchData;
     const container = document.getElementById('roster-cards-container');
-    if (!container) return;
+    if (!data || !container) return;
 
-    if (!flightsList || flightsList.length === 0) {
+    const flights = this.getActiveFlightsPool();
+    this.updateSummaryAndSortMetrics(data, flights);
+
+    if (flights.length === 0) {
+      const legPool = this.searchState.activeLeg === 'return' && data.tripType === 'round'
+        ? (data.returnFlights || [])
+        : (data.flights || []);
+      const isNoNonstop = this.searchState.stopsFilter === '0' && legPool.filter((f) => f.stops === 0).length === 0;
+      const reasonMsg = legPool.length === 0
+        ? `No flights are operational on ${data.origin.code} ↔ ${data.destination.code} for the selected date.`
+        : (isNoNonstop
+          ? `No nonstop flights are operating on ${data.origin.code} ↔ ${data.destination.code} for the selected date.`
+          : 'No live flights match your active filters.');
+
+      if (legPool.length === 0 || isNoNonstop) {
+        this.showNotOperationalDialog({
+          title: 'Flight Not Operational',
+          message: reasonMsg,
+          showResetButton: legPool.length > 0
+        });
+      }
+
       container.innerHTML = `
-        <div style="background: rgba(13, 19, 38, 0.8); border: 1px solid var(--border-card); border-radius: 20px; padding: 48px; text-align: center;">
-          <div style="font-size: 38px; margin-bottom: 12px;">✈️</div>
-          <div style="font-family: var(--font-display); font-size: 24px; font-weight: 700; color: #fff; margin-bottom: 6px;">
-            No flights match the current filter parameters
-          </div>
-          <p style="font-size: 13px; color: #94a3b8; max-width: 440px; margin: 0 auto 20px;">
-            Try relaxing your convenience threshold or clearing amenity filters to view all scheduled direct flights for this corridor.
-          </p>
-          <button type="button" class="btn-fr24-primary" style="margin: 0 auto;" onclick="window.aeroApp.resetRosterFilters()">
-            Reset All Filters
-          </button>
+        <div class="travel-card" style="padding:32px; text-align:center; color:#64748b;">
+          <div style="font-weight:800; color:#dc2626; font-size:16px; margin-bottom:6px;">Flight Not Operational</div>
+          <div style="font-size:13px; color:#475569; margin-bottom:14px;">${reasonMsg}</div>
+          <button type="button" class="sky-btn-primary" onclick="window.aeroApp.resetSearchFilters()">Reset Filters</button>
         </div>
       `;
       return;
     }
 
-    container.innerHTML = flightsList.map(f => {
-      const finalPrice = this.calculateDiscountedPrice(f.currentPrice);
-      const hasDiscount = finalPrice < f.currentPrice;
-      const times = this.calculateBoardingTimes(f.departureTime);
-      const isSelected = f.id === this.selectedFlight?.id;
+    const fareBadgeText =
+      this.searchState.fareType === 'student' ? 'Student Concession Eligible (-10% + 10kg on carrier)' :
+      this.searchState.fareType === 'armed_forces' ? 'Armed Forces Fare Eligible on carrier' :
+      this.searchState.fareType === 'senior' ? 'Senior Citizen 60+ Eligible on carrier' : '';
 
-      return `
-        <article class="skyscanner-card ${isSelected ? 'active-selected' : ''}" id="card-flight-${f.id}">
-          <!-- Top Row: Airline, Flight No, Status -->
-          <div class="card-top-row">
-            <div class="card-airline-info">
-              <span class="airline-badge">${f.airlineCode || '6E'}</span>
-              <span style="font-family: var(--font-primary); font-size: 15px; font-weight: 700; color: #fff;">${f.airline}</span>
-              <span style="font-size: 12px; font-family: var(--font-mono); color: #94a3b8;">${f.flightNumber}</span>
-            </div>
-            <div style="display: flex; align-items: center; gap: 8px;">
-              <span style="font-size: 11px; font-family: var(--font-mono); color: var(--emerald-accent); background: rgba(16,185,129,0.12); padding: 2px 8px; border-radius: 6px;">
-                ${f.status}
-              </span>
-              <span style="font-size: 11px; font-family: var(--font-mono); color: var(--cyan-primary); background: rgba(0,240,255,0.1); padding: 2px 8px; border-radius: 6px;">
-                Score: ${f.convenienceScore}/100
-              </span>
-            </div>
-          </div>
+    container.innerHTML = flights
+      .slice(0, 150)
+      .map((f, idx) => {
+        const bd = f.convenienceBreakdown || {};
+        const priceDisplay = f.priceInr != null ? `₹${f.priceInr.toLocaleString('en-IN')}` : 'Check Airline';
+        const paxSuffix = (data.adults || 1) > 1 ? ` (${data.adults} adults)` : '';
+        const subPrice = f.priceInr == null
+          ? 'Fare not on Google OTA — click Select'
+          : (f.isRoundTripTotal ? `Round trip total${paxSuffix}` : (this.searchState.activeLeg === 'return' ? `One-way return leg${paxSuffix}` : `Lowest Google Flights OTA${paxSuffix}`));
+        const subtitleParts = [fareBadgeText || f.origin?.name, f.aircraft, f.legroom].filter(Boolean);
 
-          <!-- Middle Row: Timing, Duration Vector, Price -->
-          <div class="card-middle-row">
-            <!-- Departure -->
-            <div class="time-box">
-              <span class="flight-time-large">${f.departureTime}</span>
-              <span class="flight-airport-sub">${f.origin?.code} • ${f.origin?.city || 'Origin'}</span>
-            </div>
-
-            <!-- Duration Vector -->
-            <div class="flight-duration-vector">
-              <span style="font-size: 12px; font-family: var(--font-mono); color: #cbd5e1; font-weight: 600;">${f.duration}</span>
-              <div class="duration-line">
-                <div class="duration-dot"></div>
+        return `
+          <article class="sky-flight-card">
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px; flex-wrap:wrap; gap:8px;">
+              <div style="display:flex; align-items:center; gap:10px;">
+                ${f.airlineLogo
+                  ? `<img src="${f.airlineLogo}" alt="${f.airline}" width="32" height="32" style="border-radius:6px; object-fit:contain; background:#f8fafc;" />`
+                  : `<span class="sky-airline-chip">${f.airlineCode}</span>`}
+                <div>
+                  <div style="font-size:15px; font-weight:700; color:#0f172a;">${f.airline} <span style="font-family:'JetBrains Mono', monospace; font-size:12.5px; color:#0062e3; margin-left:6px;">${f.flightNumber}</span></div>
+                  <div style="font-size:11.5px; color:#64748b;">${subtitleParts.join(' • ')}</div>
+                </div>
               </div>
-              <span style="font-size: 10px; font-family: var(--font-mono); color: ${f.stops === 0 ? 'var(--emerald-accent)' : 'var(--amber-accent)'};">
-                ${f.stopDetails || (f.stops === 0 ? 'Direct Non-stop' : '1 Transit Stop')}
-              </span>
+              <div style="text-align:right;">
+                <div style="font-family:'JetBrains Mono', monospace; font-size:21px; font-weight:800; color:#0f172a;">${priceDisplay}</div>
+                <div style="font-size:11px; color:#059669; font-weight:600;">${subPrice}</div>
+              </div>
             </div>
 
-            <!-- Arrival -->
-            <div class="time-box">
-              <span class="flight-time-large">${f.arrivalTime}</span>
-              <span class="flight-airport-sub">${f.destination?.code} • ${f.destination?.city || 'Destination'}</span>
+            <div class="sky-flight-main">
+              <div>
+                <div style="font-size:20px; font-weight:800; color:#0f172a;">${f.departureTime}</div>
+                <div style="font-size:12px; font-weight:600; color:#475569;">${f.origin?.code} • ${f.depDayLabel || ''}</div>
+              </div>
+
+              <div style="text-align:center;">
+                <div style="font-size:12px; font-weight:700; color:#334155;">${f.duration}</div>
+                <div class="sky-route-line"></div>
+                <div style="font-size:11px; font-weight:600; color:${f.stops === 0 ? '#059669' : '#b45309'};">${f.stopDetails}</div>
+              </div>
+
+              <div style="text-align:right;">
+                <div style="font-size:20px; font-weight:800; color:#0f172a;">${f.arrivalTime}${f.nextDayArrival ? '<sup style="color:#dc2626; font-size:11px;">+1</sup>' : ''}</div>
+                <div style="font-size:12px; font-weight:600; color:#475569;">${f.destination?.code} • ${f.arrDayLabel || ''}</div>
+              </div>
             </div>
 
-            <!-- Price Column -->
-            <div class="card-price-col">
-              <div class="card-price-val">₹${finalPrice.toLocaleString('en-IN')}</div>
-              ${hasDiscount ? `<div style="font-size: 11px; text-decoration: line-through; color: var(--rose-accent);">₹${f.currentPrice.toLocaleString('en-IN')}</div>` : ''}
-              <div style="font-size: 10px; color: #64748b;">Inclusive of all fees</div>
-            </div>
-          </div>
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-top:14px; padding-top:12px; border-top:1px solid #f1f5f9; flex-wrap:wrap; gap:10px;">
+              <div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center;">
+                <span class="sky-tag blue">Convenience ${f.convenienceScore}/100</span>
+                <span class="sky-tag">${f.baggage}</span>
+                ${f.digiYatra ? `<span class="sky-tag blue">DigiYatra</span>` : ''}
+                ${f.co2Kg ? `<span class="sky-tag green">${f.co2Kg} kg CO₂e</span>` : ''}
+              </div>
 
-          <!-- Prominent Desktop Screen Boarding Time Tag -->
-          <div class="card-desktop-boarding-tag">
-            <span>🛫</span>
-            <span><strong>Boarding Commences: ${times.boardingTime}</strong></span>
-            <span>•</span>
-            <span style="color: #cbd5e1;">Gate Closes: ${times.gateCloseTime} (Strict 20m Prior)</span>
-            <span>•</span>
-            <span>Gate ${f.gate || '24B'}</span>
-          </div>
-
-          <!-- Bottom Row: Amenities & Action Buttons -->
-          <div class="card-bottom-actions">
-            <div class="card-amenities-row">
-              ${f.amenities?.digiYatra ? `<span class="amenity-chip" style="color: var(--cyan-primary); border-color: rgba(0,240,255,0.25);">⚡ DigiYatra Fast-Track</span>` : ''}
-              ${f.amenities?.wifi ? `<span class="amenity-chip">📶 In-Flight Wi-Fi</span>` : ''}
-              ${f.amenities?.extraLegroom ? `<span class="amenity-chip">💺 Extra Legroom</span>` : ''}
-              <span class="amenity-chip">🧳 ${f.amenities?.baggage || '15kg Check-in'}</span>
+              <div style="display:flex; gap:6px; flex-wrap:wrap;">
+                <button type="button" class="sky-btn-outline" onclick="window.aeroApp.toggleCarrierDetails(${idx})">Details ▾</button>
+                <button type="button" class="sky-btn-outline" onclick="window.aeroApp.saveRealFlightToWatchlist(${idx})">+ Watchlist</button>
+                <a href="${data.verifyLinks?.googleFlights || '#'}" target="_blank" rel="noopener noreferrer" class="sky-btn-primary">Select ➔</a>
+              </div>
             </div>
 
-            <div style="display: flex; align-items: center; gap: 10px;">
-              <button type="button" class="btn-fr24-ghost" style="padding: 7px 14px; font-size: 12px;" onclick="window.aeroApp.trackOnRadar('${f.id}')">
-                🛰️ Track on Radar
-              </button>
-              <button type="button" class="btn-fr24-primary" style="padding: 7px 18px; font-size: 12px;" onclick="window.aeroApp.openBoardingPass('${f.id}')">
-                Select & Boarding Pass
-              </button>
+            <div id="flight-details-${idx}" style="display:none; margin-top:12px; padding:12px; background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; font-size:12px; color:#334155;">
+              <div style="font-weight:700; color:#0f172a; margin-bottom:6px;">Itinerary & Multi-Factor Convenience Breakdown</div>
+              <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(140px, 1fr)); gap:8px; margin-bottom:8px;">
+                <div>Directness: <strong>${bd.directness ?? 100}/100</strong></div>
+                <div>Time Window: <strong>${bd.timingSlot ?? 85}/100</strong></div>
+                <div>DigiYatra: <strong>${bd.digiYatra ?? 80}/100</strong></div>
+                <div>Service: <strong>${bd.service ?? 82}/100</strong></div>
+              </div>
+              <div style="font-size:11.5px; color:#475569;">
+                Departs ${f.origin?.name} → Arrives ${f.destination?.name}. DGCA cutoffs: Bag drop -60m • Boarding -45m • Gate close -20m.
+              </div>
             </div>
-          </div>
-        </article>
-      `;
-    }).join('');
-  }
-
-  resetRosterFilters() {
-    this.filters.stops = 'all';
-    this.filters.timeOfDay = 'all';
-    this.filters.minConvenience = 70;
-    this.filters.wifi = false;
-    this.filters.extraLegroom = false;
-    this.filters.digiYatra = false;
-
-    const stopsSel = document.getElementById('roster-stops');
-    if (stopsSel) stopsSel.value = 'all';
-    const timeSel = document.getElementById('roster-time');
-    if (timeSel) timeSel.value = 'all';
-    const convSlider = document.getElementById('roster-conv-slider');
-    if (convSlider) convSlider.value = 70;
-    const convVal = document.getElementById('roster-conv-val');
-    if (convVal) convVal.textContent = '70%+';
-
-    ['digiyatra', 'wifi', 'legroom'].forEach(amenity => {
-      const btn = document.getElementById(`btn-amenity-${amenity}`);
-      if (btn) btn.classList.remove('active');
-    });
-
-    if (window.aeroAudio) window.aeroAudio.playClick();
-    this.renderSkyscannerResults();
+          </article>
+        `;
+      })
+      .join('');
   }
 
   trackOnRadar(flightId) {
-    if (window.aeroAudio) window.aeroAudio.playClick();
     sessionStorage.setItem('aerotrack_selected_flight', flightId);
-    const flight = this.flights.find(f => f.id === flightId) || this.skyscannerFlights.find(f => f.id === flightId);
-    if (flight && flight.origin && flight.destination) {
+    const flight = this.flights.find((f) => f.id === flightId);
+    if (flight?.routeVerified && flight.origin && flight.destination) {
       window.location.href = `index.html?flightId=${encodeURIComponent(flightId)}&origin=${encodeURIComponent(flight.origin.code)}&destination=${encodeURIComponent(flight.destination.code)}`;
     } else {
       window.location.href = `index.html?flightId=${encodeURIComponent(flightId)}`;
     }
   }
 
-  viewCorridorOnRadar() {
-    if (window.aeroAudio) window.aeroAudio.playClick();
-    const orig = this.skyscannerState.origin || 'DEL';
-    const dest = this.skyscannerState.destination || 'BOM';
-    window.location.href = `index.html?origin=${encodeURIComponent(orig)}&destination=${encodeURIComponent(dest)}`;
-  }
-
-  openSelectedBoardingPass() {
-    const flight = this.skyscannerFlights[0] || this.selectedFlight;
-    if (flight) this.openBoardingPass(flight.id);
-  }
-
   /* ========================================================================
-     Drawer 2: Price Intelligence & 30-Day Forecast
+     Price Intelligence (prices.html)
      ======================================================================== */
-  initPricesDrawer() {
-    if (!this.priceTracker) {
-      this.priceTracker = new window.AeroPriceTracker();
-      this.priceTracker.init('priceTrendCanvas');
-    }
+  initPriceIntelPage() {
+    this.priceTracker = new window.AeroPriceTracker();
+    this.priceTracker.init('priceTrendCanvas');
 
-    const selector = document.getElementById('price-flight-selector');
-    if (selector) {
-      selector.innerHTML = this.flights.map(f => `
-        <option value="${f.id}" ${f.id === this.selectedFlight?.id ? 'selected' : ''}>
-          ${f.flightNumber} (${f.origin?.code} ➔ ${f.destination?.code}) • ₹${f.currentPrice.toLocaleString('en-IN')}
-        </option>
-      `).join('');
+    const origSel = document.getElementById('price-origin-select');
+    const destSel = document.getElementById('price-dest-select');
+    const cabinSel = document.getElementById('price-cabin-select');
+    const tripSel = document.getElementById('price-trip-select');
 
-      selector.onchange = (e) => this.selectFlight(e.target.value);
-    }
+    const urlParams = new URLSearchParams(window.location.search);
+    if (urlParams.get('origin') && origSel) origSel.value = urlParams.get('origin').toUpperCase();
+    if (urlParams.get('destination') && destSel) destSel.value = urlParams.get('destination').toUpperCase();
 
-    const btnAlert = document.getElementById('btn-price-drop-alert');
-    if (btnAlert) {
-      btnAlert.onclick = () => {
-        if (window.aeroAudio) window.aeroAudio.playDealChime();
-        this.showToast(`🎯 Price Drop Notification set for ${this.selectedFlight?.flightNumber || 'route'}!`);
-      };
-    }
-
-    if (this.selectedFlight) {
-      this.loadPriceChartForFlight(this.selectedFlight.id);
-    }
+    const reload = () => this.loadPriceBenchmark(
+      origSel?.value || 'DEL',
+      destSel?.value || 'BOM',
+      cabinSel?.value || 'economy',
+      tripSel?.value || 'oneway'
+    );
+    [origSel, destSel, cabinSel, tripSel].forEach((el) => {
+      if (el) el.addEventListener('change', reload);
+    });
+    reload();
   }
 
-  async loadPriceChartForFlight(flightId) {
+  swapPriceRoute() {
+    const origSel = document.getElementById('price-origin-select');
+    const destSel = document.getElementById('price-dest-select');
+    if (!origSel || !destSel) return;
+    const tmp = origSel.value;
+    origSel.value = destSel.value;
+    destSel.value = tmp;
+    this.loadPriceBenchmark(
+      origSel.value,
+      destSel.value,
+      document.getElementById('price-cabin-select')?.value || 'economy',
+      document.getElementById('price-trip-select')?.value || 'oneway'
+    );
+  }
+
+  async loadPriceBenchmark(origin, destination, cabin = 'economy', tripType = 'oneway') {
     try {
-      const data = await this.apiGet('/api/prices/trends', { flightId });
-      if (this.priceTracker) this.priceTracker.setData(data);
+      const data = await this.apiGet('/api/prices/trends', { origin, destination, cabin, tripType });
+      if (!data) return;
+      this.lastPriceData = data;
 
-      const elBadge = document.getElementById('price-action-badge');
-      const elDay = document.getElementById('price-best-day');
-      const elSavings = document.getElementById('price-savings');
-      const elSummary = document.getElementById('price-rec-summary');
+      const titleEl = document.getElementById('price-chart-title');
+      if (titleEl) titleEl.textContent = `Corridor Fare Curve (${origin} ➔ ${destination} • ${cabin === 'business' ? 'Business' : 'Economy'})`;
 
-      if (data.recommendation) {
-        if (elBadge) elBadge.textContent = data.recommendation.action;
-        if (elDay) elDay.textContent = data.recommendation.bestBookingDayOfWeek;
-        if (elSavings) elSavings.textContent = `₹${(data.recommendation.potentialSavings || 950).toLocaleString('en-IN')}`;
-        if (elSummary) elSummary.textContent = data.recommendation.summary;
-      }
-    } catch(e) {}
-  }
+      const searchLink = document.getElementById('price-search-flights-link');
+      if (searchLink) searchLink.href = `flights.html?origin=${encodeURIComponent(origin)}&destination=${encodeURIComponent(destination)}`;
 
-  /* ========================================================================
-     Drawer 3: Deals & Recommendations
-     ======================================================================== */
-  initDealsDrawer() {
-    this.renderDealsDrawer();
-  }
-
-  renderDealsDrawer() {
-    // Recommendations
-    const recContainer = document.getElementById('recommendations-grid');
-    if (recContainer && this.recommendations) {
-      const cards = [
-        { key: 'bestOverall', tag: '⭐ AeroTrack Choice: Best Overall', color: '#00f0ff' },
-        { key: 'cheapest', tag: '💰 Lowest Point-to-Point Fare', color: '#10b981' },
-        { key: 'fastest', tag: '⚡ Quickest Travel Time', color: '#f59e0b' }
-      ];
-
-      recContainer.innerHTML = cards.map(c => {
-        const f = this.recommendations[c.key];
-        if (!f) return '';
-        const finalPrice = this.calculateDiscountedPrice(f.currentPrice);
-        return `
-          <div class="avionics-tile" style="cursor: pointer;" onclick="window.aeroApp.selectFlight('${f.id}')">
-            <div style="font-size: 11px; font-family: var(--font-mono); color: ${c.color}; font-weight: 700;">${c.tag}</div>
-            <div style="display: flex; justify-content: space-between; align-items: center; margin-top: 4px;">
-              <span style="font-family: var(--font-display); font-size: 20px; font-weight: 700; color: #fff;">${f.flightNumber} • ${f.origin?.code} ➔ ${f.destination?.code}</span>
-              <span style="font-family: var(--font-mono); font-size: 18px; font-weight: 700; color: var(--emerald-accent);">₹${finalPrice.toLocaleString('en-IN')}</span>
-            </div>
-            <div style="font-size: 11px; color: #94a3b8; margin-top: 4px;">${f.recommendationReason}</div>
-          </div>
+      const linksEl = document.getElementById('price-verify-links');
+      if (linksEl && data.verifyLinks) {
+        linksEl.innerHTML = `
+          <a href="${data.verifyLinks.googleFlights}" target="_blank" rel="noopener noreferrer" class="sky-btn-outline">Google Flights ↗</a>
+          <a href="${data.verifyLinks.makemytrip}" target="_blank" rel="noopener noreferrer" class="sky-btn-outline">MakeMyTrip ↗</a>
+          <a href="${data.verifyLinks.goibibo}" target="_blank" rel="noopener noreferrer" class="sky-btn-outline">Goibibo ↗</a>
         `;
-      }).join('');
-    }
+      }
 
-    // Coupons
-    const dealsContainer = document.getElementById('deals-coupons-grid');
-    if (dealsContainer && this.deals) {
-      dealsContainer.innerHTML = this.deals.map(d => `
-        <div class="avionics-tile" style="cursor: pointer; border: 1px dashed rgba(0, 240, 255, 0.35);" onclick="window.aeroApp.applyDeal('${d.code}', ${d.discountPercent || 0}, ${d.flatDiscount || 0})">
-          <div style="display: flex; justify-content: space-between; align-items: center;">
-            <span style="font-family: var(--font-mono); font-size: 16px; font-weight: 700; color: var(--cyan-primary);">${d.code}</span>
-            <span style="font-size: 10px; font-family: var(--font-mono); background: rgba(0,240,255,0.12); color: var(--cyan-primary); padding: 2px 6px; border-radius: 4px;">1-CLICK APPLY</span>
-          </div>
-          <div style="font-size: 13px; font-weight: 600; color: #fff; margin-top: 4px;">${d.title}</div>
-          <div style="font-size: 11px; color: var(--emerald-accent);">${d.discountText}</div>
-        </div>
-      `).join('');
-    }
+      if (this.priceTracker) this.priceTracker.setData(data);
+      this.renderPriceTargetStatus(origin, destination, data.currentPrice);
+    } catch (e) {}
   }
 
-  applyDeal(code, percent, flat) {
-    this.activeCouponCode = code;
-    this.appliedDiscount = { percent, flat };
-    sessionStorage.setItem('aerotrack_coupon', code);
-    sessionStorage.setItem('aerotrack_discount', JSON.stringify(this.appliedDiscount));
+  savePriceTarget() {
+    const orig = document.getElementById('price-origin-select')?.value || 'DEL';
+    const dest = document.getElementById('price-dest-select')?.value || 'BOM';
+    const val = Number(document.getElementById('price-target-input')?.value || 0);
+    if (!val || val < 500) return;
 
-    if (window.aeroAudio) window.aeroAudio.playDealChime();
-    this.showToast(`🎉 Coupon "${code}" Applied! Recalculating all fares with discount.`);
-    this.loadFlights();
+    const alerts = JSON.parse(localStorage.getItem('aerotrack_price_targets') || '{}');
+    alerts[`${orig}-${dest}`] = val;
+    localStorage.setItem('aerotrack_price_targets', JSON.stringify(alerts));
+    this.renderPriceTargetStatus(orig, dest, this.lastPriceData?.currentPrice || 0);
   }
 
-  calculateDiscountedPrice(price) {
-    if (!this.appliedDiscount) return price;
-    let final = price;
-    if (this.appliedDiscount.percent) {
-      final = Math.round(final * (1 - this.appliedDiscount.percent / 100));
-    } else if (this.appliedDiscount.flat) {
-      final = Math.max(1500, final - this.appliedDiscount.flat);
+  renderPriceTargetStatus(orig, dest, currentPrice) {
+    const el = document.getElementById('price-target-status');
+    const inp = document.getElementById('price-target-input');
+    if (!el) return;
+
+    const alerts = JSON.parse(localStorage.getItem('aerotrack_price_targets') || '{}');
+    const target = alerts[`${orig}-${dest}`];
+    if (!target) {
+      el.textContent = 'No price target set for this route yet.';
+      return;
     }
-    return final;
+    if (inp && !inp.value) inp.value = target;
+    if (currentPrice && currentPrice <= target) {
+      el.innerHTML = `<span style="color:#059669; font-weight:700;">Target hit! Benchmark ₹${currentPrice.toLocaleString('en-IN')} ≤ your ₹${target.toLocaleString('en-IN')} target.</span>`;
+    } else {
+      el.innerHTML = `Watching <strong>${orig}➔${dest}</strong> below <strong>₹${target.toLocaleString('en-IN')}</strong> (currently ~₹${(currentPrice || 0).toLocaleString('en-IN')}).`;
+    }
   }
 
   /* ========================================================================
-     Drawer 4: Fleet Operations
+     Special Fares & Live Highlights (deals.html)
      ======================================================================== */
-  initFleetDrawer() {
-    this.renderFleetDrawer();
+  filterDealsCategory(cat) {
+    this.dealsCategory = cat;
+    document.querySelectorAll('[data-prog-cat]').forEach((b) => {
+      b.classList.toggle('active', b.dataset.progCat === cat);
+    });
+    this.renderDealsPage();
+  }
+
+  renderDealsPage() {
+    const recContainer = document.getElementById('recommendations-grid');
+    if (recContainer) {
+      if (this.recommendations && this.recommendations.mode === 'live_airspace') {
+        const cards = [
+          { key: 'fastestAirborne', tag: 'Fastest Ground Speed Live' },
+          { key: 'highestCruise', tag: 'Highest Flight Level Live' },
+          { key: 'nearestArrival', tag: 'Closest to Destination' }
+        ];
+        recContainer.innerHTML = cards
+          .map((c) => {
+            const f = this.recommendations[c.key];
+            if (!f) return '';
+            return `
+              <div class="travel-card" style="padding:16px; cursor:pointer;" onclick="window.aeroApp.trackOnRadar('${f.id}')">
+                <span class="sky-tag blue">${c.tag}</span>
+                <div style="display:flex; justify-content:space-between; align-items:center; margin-top:8px;">
+                  <strong style="font-size:18px; color:#0f172a;">${f.flightNumber} • ${f.origin?.code} ➔ ${f.destination?.code}</strong>
+                  <span style="font-family:'JetBrains Mono', monospace; font-size:12px; color:#059669; font-weight:700;">${(f.altitude || 0).toLocaleString()} ft</span>
+                </div>
+                <div style="font-size:12.5px; color:#475569; margin-top:6px;">${f.recommendationReason}</div>
+              </div>
+            `;
+          })
+          .join('');
+      } else {
+        recContainer.innerHTML = `<div class="travel-card" style="padding:16px; color:#64748b;">Syncing live ADS-B highlights...</div>`;
+      }
+    }
+
+    const dealsContainer = document.getElementById('deals-coupons-grid');
+    if (dealsContainer && Array.isArray(this.deals)) {
+      const list = this.dealsCategory === 'all'
+        ? this.deals
+        : this.deals.filter((d) => d.category === this.dealsCategory);
+
+      dealsContainer.innerHTML = list
+        .map((d) => {
+          const fareParam = d.id === 'prog-student-concession' ? 'student' : (d.id === 'prog-senior-armed' ? 'senior' : '');
+          return `
+            <div class="travel-card" style="padding:18px; display:flex; flex-direction:column; justify-content:space-between; gap:10px;">
+              <div>
+                <div style="display:flex; justify-content:space-between; align-items:center;">
+                  <span style="font-family:'JetBrains Mono', monospace; font-size:13px; font-weight:700; color:#0062e3;">${d.code}</span>
+                  <span class="sky-tag">${d.tag}</span>
+                </div>
+                <h3 style="font-size:15px; font-weight:700; color:#0f172a; margin:8px 0 4px;">${d.title}</h3>
+                <p style="font-size:12.5px; color:#334155; margin:0;">${d.discountText}</p>
+                <div style="font-size:11.5px; color:#64748b; margin-top:6px;">${d.expiry}</div>
+              </div>
+              <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                ${fareParam ? `<a href="flights.html?fareType=${fareParam}" class="sky-btn-primary" style="flex:1; font-size:12px;">Apply in Search ➔</a>` : ''}
+                ${d.officialUrl ? `<a href="${d.officialUrl}" target="_blank" rel="noopener noreferrer" class="sky-btn-outline" style="flex:1;">Official Portal ↗</a>` : ''}
+              </div>
+            </div>
+          `;
+        })
+        .join('');
+    }
+  }
+
+  /* ========================================================================
+     Fleet & Watchlist Manager (fleet.html)
+     ======================================================================== */
+  setupFleetPage() {
+    this.renderFleetStats();
+    this.renderWatchlistSection();
+    this.renderFleetTable();
 
     const form = document.getElementById('form-register-flight');
     if (form) {
       form.onsubmit = async (e) => {
         e.preventDefault();
-        const flightNumber = document.getElementById('reg-flight-num').value;
-        const origin = document.getElementById('reg-origin').value;
-        const destination = document.getElementById('reg-destination').value;
-        const status = document.getElementById('reg-status').value;
+        const editId = document.getElementById('reg-edit-id')?.value || '';
+        const payload = {
+          flightNumber: document.getElementById('reg-flight-num').value,
+          airline: document.getElementById('reg-airline').value,
+          origin: document.getElementById('reg-origin').value,
+          destination: document.getElementById('reg-destination').value,
+          departureTime: document.getElementById('reg-dep-time').value,
+          arrivalTime: document.getElementById('reg-arr-time').value,
+          terminal: document.getElementById('reg-terminal').value,
+          gate: document.getElementById('reg-gate').value,
+          status: document.getElementById('reg-status').value
+        };
 
         try {
-          const created = await this.apiPost('/api/flights', { flightNumber, origin, destination, status });
-          if (window.aeroAudio) window.aeroAudio.playDealChime();
-          this.showToast(`🚀 Flight ${created.flightNumber} deployed to airspace radar!`);
+          if (editId) {
+            await this.apiPut(`/api/flights/${encodeURIComponent(editId)}`, payload);
+            this.showToast(`Updated watchlist flight ${payload.flightNumber}.`);
+          } else {
+            await this.apiPost('/api/flights', payload);
+            this.showToast(`Added ${payload.flightNumber} to watchlist.`);
+          }
+          document.getElementById('dialog-register-watchlist')?.close();
           form.reset();
           await this.loadFlights();
-          this.selectFlight(created.id);
-        } catch(err) {
-          alert(`Error: ${err.message}`);
+        } catch (err) {
+          alert(`Save failed: ${err.message}`);
         }
       };
     }
   }
 
-  renderFleetDrawer() {
-    const elTotal = document.getElementById('stat-fleet-total');
-    const elInAir = document.getElementById('stat-fleet-inair');
-    if (elTotal && this.stats) elTotal.textContent = this.stats.totalTracked;
-    if (elInAir && this.stats) elInAir.textContent = this.stats.inFlight;
+  editWatchlistById(id) {
+    const flight = this.flights.find((f) => f.id === id);
+    if (flight) this.openWatchlistModal(flight);
+  }
 
+  openWatchlistModal(flightToEdit = null) {
+    const dialog = document.getElementById('dialog-register-watchlist');
+    const title = document.getElementById('watchlist-dialog-title');
+    if (!dialog) return;
+
+    document.getElementById('reg-edit-id').value = flightToEdit?.id || '';
+    document.getElementById('reg-flight-num').value = flightToEdit?.flightNumber || '';
+    document.getElementById('reg-airline').value = flightToEdit?.airline || '';
+    document.getElementById('reg-origin').value = flightToEdit?.origin?.code || '';
+    document.getElementById('reg-destination').value = flightToEdit?.destination?.code || '';
+    document.getElementById('reg-dep-time').value = flightToEdit?.departureTime || '';
+    document.getElementById('reg-arr-time').value = flightToEdit?.arrivalTime || '';
+    document.getElementById('reg-terminal').value = flightToEdit?.terminal || '';
+    document.getElementById('reg-gate').value = flightToEdit?.gate || '';
+    document.getElementById('reg-status').value = flightToEdit?.status || 'Scheduled';
+
+    if (title) title.textContent = flightToEdit ? `Edit ${flightToEdit.flightNumber}` : 'Add Watchlist Flight';
+    dialog.showModal();
+  }
+
+  async deleteWatchlistFlight(id) {
+    try {
+      await this.apiDelete(`/api/flights/${encodeURIComponent(id)}`);
+      this.showToast('Watchlist entry removed.');
+      await this.loadFlights();
+    } catch (err) {
+      alert(`Delete failed: ${err.message}`);
+    }
+  }
+
+  renderWatchlistSection() {
+    const box = document.getElementById('watchlist-container');
+    if (!box) return;
+    const watchItems = this.flights.filter((f) => f.isWatchlist);
+    if (watchItems.length === 0) {
+      box.innerHTML = `<span style="color:#64748b;">No custom watchlist flights saved yet. Click "+ New Entry" to add or edit a schedule.</span>`;
+      return;
+    }
+
+    box.innerHTML = `
+      <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(280px, 1fr)); gap:10px;">
+        ${watchItems.map((w) => `
+          <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; padding:12px; display:flex; justify-content:space-between; align-items:center; gap:10px;">
+            <div>
+              <div style="font-weight:700; color:#0f172a;">${w.flightNumber} • ${w.origin?.code} ➔ ${w.destination?.code}</div>
+              <div style="font-size:12px; color:#475569;">${w.airline} • ${w.status} ${w.departureTime ? `• ${w.departureTime}` : ''} ${w.gate ? `• Gate ${w.gate}` : ''}</div>
+            </div>
+            <div style="display:flex; gap:6px;">
+              <button type="button" class="sky-btn-outline" style="padding:4px 10px;" onclick="window.aeroApp.checkWatchlistLiveStatus('${w.flightNumber}')">Live Status</button>
+              <button type="button" class="sky-btn-outline" style="padding:4px 10px;" onclick="window.aeroApp.editWatchlistById('${w.id}')">Edit</button>
+              <button type="button" class="sky-btn-outline" style="padding:4px 10px; color:#dc2626;" onclick="window.aeroApp.deleteWatchlistFlight('${w.id}')">Delete</button>
+            </div>
+          </div>
+        `).join('')}
+      </div>
+    `;
+  }
+
+  toggleFleetVerified(checked) {
+    this.filters.verifiedOnly = checked;
+    this.loadFlights();
+  }
+
+  renderFleetStats() {
+    if (!this.stats) return;
+    const set = (id, val) => { const el = document.getElementById(id); if (el) el.textContent = val; };
+    set('stat-fleet-total', this.stats.totalTracked ?? '0');
+    set('stat-fleet-inair', this.stats.inFlight ?? '0');
+    set('stat-fleet-verified', this.stats.verifiedRoutes ?? '0');
+    set('stat-fleet-mode', this.stats.telemetrySource || 'Offline');
+    set('stat-fleet-db', this.stats.databaseMode || 'Memory Store');
+  }
+
+  renderFleetBreakdown() {
+    if (!this.fleetSummary) return;
+    const elAirlines = document.getElementById('fleet-top-airlines');
+    const elAircraft = document.getElementById('fleet-top-aircraft');
+
+    if (elAirlines) {
+      elAirlines.innerHTML = (this.fleetSummary.topAirlines || [])
+        .map((a) => `<div style="display:flex; justify-content:space-between; padding:3px 0; border-bottom:1px solid #f1f5f9;"><span>${a.name}</span><strong style="color:#0062e3; font-family:'JetBrains Mono', monospace;">${a.count}</strong></div>`)
+        .join('') || 'Syncing...';
+    }
+    if (elAircraft) {
+      elAircraft.innerHTML = (this.fleetSummary.topAircraft || [])
+        .map((a) => `<div style="display:flex; justify-content:space-between; padding:3px 0; border-bottom:1px solid #f1f5f9;"><span>${a.model}</span><strong style="color:#059669; font-family:'JetBrains Mono', monospace;">${a.count}</strong></div>`)
+        .join('') || 'Syncing...';
+    }
+  }
+
+  renderFleetTable() {
     const tbody = document.getElementById('fleet-table-body');
     if (!tbody) return;
 
-    tbody.innerHTML = this.flights.map(f => `
-      <tr style="border-bottom: 1px solid var(--border-subtle);">
-        <td style="padding: 8px; font-family: var(--font-mono); font-weight: 700; color: #fff;">${f.flightNumber}</td>
-        <td style="padding: 8px; color: #94a3b8;">${f.airline}</td>
-        <td style="padding: 8px; font-family: var(--font-mono);">${f.origin?.code} ➔ ${f.destination?.code}</td>
-        <td style="padding: 8px; font-family: var(--font-mono); color: var(--cyan-primary);">${(f.altitude || 0).toLocaleString()} FT</td>
-        <td style="padding: 8px; text-align: right;">
-          <button onclick="window.aeroApp.selectFlight('${f.id}'); window.aeroApp.closeAllDrawers();" class="layer-btn" style="display: inline-block;">
-            🛰️ Track
-          </button>
-        </td>
-      </tr>
-    `).join('');
+    tbody.innerHTML = this.flights
+      .filter((f) => !f.isWatchlist)
+      .slice(0, 120)
+      .map((f) => {
+        const routeStr = f.routeVerified && f.origin && f.destination
+          ? `<strong style="color:#059669;">${f.origin.code} ➔ ${f.destination.code}</strong>`
+          : `<span style="color:#94a3b8;">ADS-B Track</span>`;
+        const istEst = f.routeVerified && f.arrivalTime
+          ? `<span style="font-family:'JetBrains Mono', monospace; font-size:11.5px;">${f.departureTime || '—'} → ${f.arrivalTime}</span>`
+          : '—';
+        const regAc = `${f.registration ? `${f.registration} • ` : ''}${f.aircraft || '—'}`;
+        return `
+          <tr style="border-bottom: 1px solid #f1f5f9;">
+            <td style="padding: 10px 14px; font-family:'JetBrains Mono', monospace; font-weight:700; color:#0f172a;">${f.flightNumber}</td>
+            <td style="padding: 10px 14px; color:#334155;">${f.airline}</td>
+            <td style="padding: 10px 14px; color:#475569; font-size:12px;">${regAc}</td>
+            <td style="padding: 10px 14px; font-family:'JetBrains Mono', monospace;">${routeStr}</td>
+            <td style="padding: 10px 14px; color:#475569;">${istEst}</td>
+            <td style="padding: 10px 14px; font-family:'JetBrains Mono', monospace; color:#0062e3;">${(f.altitude || 0).toLocaleString()} ft</td>
+            <td style="padding: 10px 14px; font-family:'JetBrains Mono', monospace;">${f.speed || 0} kts</td>
+            <td style="padding: 10px 14px; text-align: right; white-space: nowrap;">
+              <button type="button" onclick="window.aeroApp.trackOnRadar('${f.id}')" class="sky-btn-outline" style="padding:4px 10px;">Track</button>
+              ${f.verifyLinks?.flightradar24 ? `<a href="${f.verifyLinks.flightradar24}" target="_blank" rel="noopener noreferrer" class="sky-btn-outline" style="padding:4px 8px; margin-left:4px;">FR24 ↗</a>` : ''}
+            </td>
+          </tr>
+        `;
+      })
+      .join('');
   }
 
-  /* ========================================================================
-     Bottom Aircraft Quick-Switch Dock
-     ======================================================================== */
-  renderBottomDock() {
-    const container = document.getElementById('fr24-bottom-dock');
-    if (!container) return;
-
-    container.innerHTML = this.flights.map(f => {
-      const isSel = f.id === this.selectedFlight?.id;
-      return `
-        <div class="fr24-dock-chip ${isSel ? 'active' : ''}" onclick="window.aeroApp.selectFlight('${f.id}')">
-          <span style="font-family: var(--font-display); font-weight: 700; font-size: 15px;">${f.flightNumber}</span>
-          <span style="font-size: 11px; color: #94a3b8;">${f.origin?.code} ➔ ${f.destination?.code}</span>
-        </div>
-      `;
-    }).join('');
-  }
-
-  /* ========================================================================
-     Digital Boarding Pass
-     ======================================================================== */
-  openBoardingPass(flightId) {
-    const flight = this.flights.find(f => f.id === flightId) || this.selectedFlight;
-    if (!flight) return;
-
-    if (window.aeroAudio) window.aeroAudio.playClick();
-    const modal = document.getElementById('modal-boarding-pass');
-    const content = document.getElementById('boarding-pass-modal-content');
-    if (!modal || !content) return;
-
-    const finalPrice = this.calculateDiscountedPrice(flight.currentPrice);
-    const times = this.calculateBoardingTimes(flight.departureTime);
-
-    content.innerHTML = `
-      <div style="background: linear-gradient(135deg, #070b16, #0d152a); border: 1px solid var(--border-card); border-radius: 20px; padding: 24px; color: #fff;">
-        <div style="display: flex; justify-content: space-between; border-bottom: 1px solid var(--border-subtle); padding-bottom: 14px; margin-bottom: 18px;">
-          <div>
-            <div style="font-family: var(--font-display); font-size: 26px; font-weight: 700; color: var(--fr24-yellow);">
-              ${flight.airline.toUpperCase()}
-            </div>
-            <div style="font-size: 12px; color: #94a3b8;">
-              ELECTRONIC BOARDING PASS • DGCA REGISTERED • BIOMETRIC DIGIYATRA
-            </div>
-          </div>
-          <div style="text-align: right;">
-            <div style="font-family: var(--font-mono); color: var(--emerald-accent); font-size: 22px; font-weight: 700;">
-              ₹${finalPrice.toLocaleString('en-IN')}
-            </div>
-            <div style="font-size: 11px; color: #94a3b8;">Confirmed Fare</div>
-          </div>
-        </div>
-
-        <!-- Prominent Desktop Screen Boarding Time Banner -->
-        <div style="background: rgba(255, 215, 0, 0.08); border: 1px solid rgba(255, 215, 0, 0.35); border-radius: 14px; padding: 14px 18px; margin-bottom: 20px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;">
-          <div>
-            <div style="font-size: 11px; font-family: var(--font-mono); color: var(--fr24-yellow); font-weight: 700; letter-spacing: 0.5px;">
-              🛫 BOARDING COMMENCES AT:
-            </div>
-            <div style="font-family: var(--font-display); font-size: 32px; font-weight: 800; color: #fff;">
-              ${times.boardingTime} IST
-            </div>
-            <div style="font-size: 11px; color: #cbd5e1;">(Gate opens 45 minutes before departure)</div>
-          </div>
-          <div style="text-align: right;">
-            <div style="font-size: 11px; font-family: var(--font-mono); color: var(--rose-accent); font-weight: 700;">
-              ⚠️ GATE CLOSES STRICTLY:
-            </div>
-            <div style="font-family: var(--font-display); font-size: 24px; font-weight: 800; color: var(--rose-accent);">
-              ${times.gateCloseTime} IST
-            </div>
-            <div style="font-size: 11px; color: #94a3b8;">No boarding permitted after cutoff</div>
-          </div>
-        </div>
-
-        <div style="display: grid; grid-template-columns: 2fr 1fr 1fr; gap: 16px; margin-bottom: 20px;">
-          <div>
-            <div style="font-size: 10px; color: #64748b; text-transform: uppercase;">Flight Corridor</div>
-            <div style="font-family: var(--font-display); font-size: 26px; font-weight: 700;">
-              ${flight.origin?.code} ➔ ${flight.destination?.code}
-            </div>
-            <div style="font-size: 12px; color: #94a3b8;">${flight.origin?.city} to ${flight.destination?.city}</div>
-          </div>
-          <div>
-            <div style="font-size: 10px; color: #64748b; text-transform: uppercase;">Flight No / Gate</div>
-            <div style="font-family: var(--font-mono); font-size: 20px; font-weight: 700; color: var(--cyan-primary);">
-              ${flight.flightNumber}
-            </div>
-            <div style="font-size: 12px; color: #94a3b8;">Gate ${flight.gate || '24B'} • Terminal ${flight.terminal || 'T2'}</div>
-          </div>
-          <div>
-            <div style="font-size: 10px; color: #64748b; text-transform: uppercase;">Departure Time</div>
-            <div style="font-family: var(--font-mono); font-size: 20px; font-weight: 700; color: var(--amber-accent);">
-              ${flight.departureTime}
-            </div>
-            <div style="font-size: 12px; color: #94a3b8;">Duration: ${flight.duration}</div>
-          </div>
-        </div>
-
-        <div style="text-align: center; border-top: 1px dashed rgba(255,255,255,0.15); padding-top: 16px;">
-          <div style="height: 44px; background: repeating-linear-gradient(90deg, #fff 0, #fff 2px, transparent 2px, transparent 6px, #fff 6px, #fff 10px); width: 85%; margin: 0 auto; opacity: 0.9;"></div>
-          <div style="font-family: var(--font-mono); font-size: 10px; color: #64748b; margin-top: 6px;">
-            PNR# ${Math.random().toString(36).substring(2, 8).toUpperCase()} • BIOMETRIC DIGIYATRA COMPLIANT • SEAT 14A (ZONE 2)
-          </div>
-        </div>
-      </div>
-    `;
-    modal.classList.add('active');
-  }
-
-  /* ========================================================================
-     Keyboard Shortcuts
-     ======================================================================== */
   setupKeyboardShortcuts() {
     window.addEventListener('keydown', (e) => {
       if (['INPUT', 'SELECT', 'TEXTAREA'].includes(document.activeElement.tagName)) return;
-
       if (e.key === '/') {
         e.preventDefault();
         document.getElementById('global-flight-search')?.focus();
-      } else if (e.key === '1') {
-        this.closeAllDrawers();
-      } else if (e.key === '2') {
-        this.openDrawer('roster');
-      } else if (e.key === '3') {
-        this.openDrawer('prices');
-      } else if (e.key === '4') {
-        this.openDrawer('deals');
-      } else if (e.key === '5') {
-        this.openDrawer('fleet');
-      } else if (e.key === ' ') {
+      } else if (e.key === ' ' && this.radar) {
         e.preventDefault();
         this.toggleCameraLock();
-      } else if (e.key === 'm' || e.key === 'M') {
-        const btn = document.getElementById('fr24-audio-toggle');
-        if (btn && window.aeroAudio) {
-          window.aeroAudio.toggleMute();
-          this.updateAudioButtonState(btn);
-        }
       } else if (e.key === 'Escape') {
         this.closeAllDrawers();
         this.closeAircraftPanel();
-        document.querySelectorAll('.cyber-modal-backdrop.active').forEach(m => m.classList.remove('active'));
       }
     });
+  }
+
+  checkWatchlistLiveStatus(flightNum) {
+    const target = (flightNum || '').replace(/[^A-Z0-9]/gi, '').toUpperCase();
+    const match = this.flights.find((f) => {
+      if (f.isWatchlist) return false;
+      const fn = (f.flightNumber || '').replace(/[^A-Z0-9]/gi, '').toUpperCase();
+      const cs = (f.callsign || '').replace(/[^A-Z0-9]/gi, '').toUpperCase();
+      return fn === target || cs === target;
+    });
+    if (match) {
+      this.trackOnRadar(match.id);
+    } else {
+      this.showNotOperationalDialog({
+        title: 'Flight Not Operational',
+        flightQuery: flightNum,
+        message: `Flight "${flightNum}" is not currently airborne or running in live ADS-B coverage.`
+      });
+    }
+  }
+
+  showNotOperationalDialog({ title = 'Flight Not Operational', message = 'This flight is not running currently.', showResetButton = false } = {}) {
+    let dialog = document.getElementById('dialog-not-operational');
+    const isRadarDark = document.body.classList.contains('radar-page');
+    if (!dialog) {
+      dialog = document.createElement('dialog');
+      dialog.id = 'dialog-not-operational';
+      dialog.style.cssText = isRadarDark
+        ? 'border:1px solid #334155; border-radius:14px; padding:24px; max-width:420px; width:90%; background:#111827; color:#f8fafc; box-shadow:0 24px 50px rgba(0,0,0,0.65); margin:auto;'
+        : 'border:1px solid #cbd5e1; border-radius:14px; padding:24px; max-width:420px; width:90%; background:#ffffff; color:#0f172a; box-shadow:0 24px 50px rgba(15,23,42,0.22); margin:auto;';
+      document.body.appendChild(dialog);
+    }
+
+    const subColor = isRadarDark ? '#cbd5e1' : '#475569';
+    const closeBtnStyle = isRadarDark
+      ? 'padding:8px 16px; border-radius:8px; border:none; background:#f5c518; color:#0f172a; font-weight:700; cursor:pointer;'
+      : 'padding:8px 16px; border-radius:8px; border:none; background:#0062e3; color:#ffffff; font-weight:700; cursor:pointer;';
+    const secBtnStyle = isRadarDark
+      ? 'padding:8px 14px; border-radius:8px; border:1px solid #475569; background:transparent; color:#e2e8f0; font-weight:600; cursor:pointer;'
+      : 'padding:8px 14px; border-radius:8px; border:1px solid #cbd5e1; background:#f8fafc; color:#0f172a; font-weight:600; cursor:pointer;';
+
+    dialog.innerHTML = `
+      <div style="display:flex; align-items:center; gap:10px; margin-bottom:10px;">
+        <span style="display:inline-flex; align-items:center; justify-content:center; width:34px; height:34px; border-radius:999px; background:rgba(220,38,38,0.14); color:#dc2626; font-size:17px; font-weight:800;">!</span>
+        <h3 style="margin:0; font-size:17px; font-weight:800;">${title}</h3>
+      </div>
+      <p id="not-op-dialog-msg" style="margin:0 0 18px 0; font-size:13.5px; line-height:1.55; color:${subColor};">${message}</p>
+      <div style="display:flex; justify-content:flex-end; gap:8px;">
+        ${showResetButton ? `<button type="button" id="not-op-reset-btn" style="${secBtnStyle}">Reset Filters</button>` : ''}
+        <button type="button" id="not-op-close-btn" style="${closeBtnStyle}">OK, Got It</button>
+      </div>
+    `;
+
+    dialog.querySelector('#not-op-close-btn').onclick = () => dialog.close();
+    const resetBtn = dialog.querySelector('#not-op-reset-btn');
+    if (resetBtn) {
+      resetBtn.onclick = () => {
+        dialog.close();
+        this.resetSearchFilters();
+      };
+    }
+
+    if (dialog.open) dialog.close();
+    dialog.showModal();
   }
 
   showToast(msg) {
@@ -1676,18 +1759,14 @@ class AeroApp {
       container.className = 'hud-toast-container';
       document.body.appendChild(container);
     }
-
     const toast = document.createElement('div');
     toast.className = 'hud-toast';
-    toast.innerHTML = `<span>✈</span> <span>${msg}</span>`;
+    toast.textContent = msg;
     container.appendChild(toast);
-
     setTimeout(() => {
-      toast.style.transition = 'opacity 0.4s ease, transform 0.4s ease';
       toast.style.opacity = '0';
-      toast.style.transform = 'translateY(15px)';
-      setTimeout(() => toast.remove(), 400);
-    }, 3800);
+      setTimeout(() => toast.remove(), 350);
+    }, 3200);
   }
 }
 

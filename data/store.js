@@ -1,420 +1,169 @@
-const fs = require('fs');
-const path = require('path');
-const { AIRPORTS, INITIAL_FLIGHTS, ACTIVE_DEALS, generatePriceTrend, calculateLivePosition } = require('./flights-seed');
+const adsbService = require('../services/adsbService');
+const liveSearchService = require('../services/liveSearchService');
+const { AIRPORTS, getDistanceKm, formatDuration, estimateBlockDurationMinutes } = require('../services/airports');
 
-const AIRLINE_ICAO_MAP = {
-  'IGO': { name: 'IndiGo', code: '6E', aircraft: 'Airbus A321neo', hub: 'DEL' },
-  'AIC': { name: 'Air India', code: 'AI', aircraft: 'Boeing 787-8 Dreamliner', hub: 'DEL' },
-  'AXB': { name: 'Air India Express', code: 'IX', aircraft: 'Boeing 737 MAX 8', hub: 'BOM' },
-  'AKJ': { name: 'Akasa Air', code: 'QP', aircraft: 'Boeing 737 MAX 8', hub: 'BOM' },
-  'SEJ': { name: 'SpiceJet', code: 'SG', aircraft: 'Boeing 737-800', hub: 'DEL' },
-  'VTI': { name: 'Vistara', code: 'UK', aircraft: 'Airbus A320neo', hub: 'DEL' },
-  'LLR': { name: 'Alliance Air', code: '9I', aircraft: 'ATR 72-600', hub: 'DEL' },
-  'UAE': { name: 'Emirates', code: 'EK', aircraft: 'Airbus A380-800', hub: 'DXB' },
-  'ETD': { name: 'Etihad Airways', code: 'EY', aircraft: 'Boeing 787-9', hub: 'AUH' },
-  'QTR': { name: 'Qatar Airways', code: 'QR', aircraft: 'Airbus A350-1000', hub: 'DOH' },
-  'SIA': { name: 'Singapore Airlines', code: 'SQ', aircraft: 'Airbus A350-900', hub: 'SIN' },
-  'THA': { name: 'Thai Airways', code: 'TG', aircraft: 'Boeing 777-300ER', hub: 'BKK' },
-  'FDB': { name: 'flydubai', code: 'FZ', aircraft: 'Boeing 737 MAX 8', hub: 'DXB' },
-  'OMA': { name: 'Oman Air', code: 'WY', aircraft: 'Boeing 787-9', hub: 'MCT' },
-  'GFA': { name: 'Gulf Air', code: 'GF', aircraft: 'Boeing 787-9', hub: 'BAH' },
-  'SVA': { name: 'Saudia', code: 'SV', aircraft: 'Boeing 777-300ER', hub: 'JED' },
-  'BAW': { name: 'British Airways', code: 'BA', aircraft: 'Boeing 787-9', hub: 'LHR' },
-  'DLH': { name: 'Lufthansa', code: 'LH', aircraft: 'Airbus A350-900', hub: 'FRA' },
-  'KLM': { name: 'KLM Royal Dutch', code: 'KL', aircraft: 'Boeing 777-200ER', hub: 'AMS' },
-  'AFR': { name: 'Air France', code: 'AF', aircraft: 'Airbus A350-900', hub: 'CDG' },
-  'FDX': { name: 'FedEx Express', code: 'FX', aircraft: 'Boeing 777F Cargo', hub: 'DEL' },
-  'UPS': { name: 'UPS Airlines', code: '5X', aircraft: 'Boeing 767-300F', hub: 'BOM' }
-};
-
-function getDistanceKm(lat1, lon1, lat2, lon2) {
-  const R = 6371;
-  const dLat = (lat2 - lat1) * Math.PI / 180;
-  const dLon = (lon2 - lon1) * Math.PI / 180;
-  const a = Math.sin(dLat / 2) * Math.sin(dLat / 2) +
-            Math.cos(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) *
-            Math.sin(dLon / 2) * Math.sin(dLon / 2);
-  return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-}
-
-function getBearing(lat1, lon1, lat2, lon2) {
-  const y = Math.sin((lon2 - lon1) * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180);
-  const x = Math.cos(lat1 * Math.PI / 180) * Math.sin(lat2 * Math.PI / 180) -
-            Math.sin(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) * Math.cos((lon2 - lon1) * Math.PI / 180);
-  return (Math.atan2(y, x) * 180 / Math.PI + 360) % 360;
-}
-
-function calculateAuthenticSchedule(origin, destination, icao24 = '', progress = 0.5, now = new Date()) {
-  const dist = getDistanceKm(origin.lat, origin.lon, destination.lat, destination.lon);
-  
-  // Deterministic variance hash
-  let hash = 0;
-  const seedStr = (icao24 || '') + (origin.code || '') + (destination.code || '');
-  for (let i = 0; i < seedStr.length; i++) {
-    hash = ((hash << 5) - hash) + seedStr.charCodeAt(i);
-    hash |= 0;
+const OFFICIAL_TRAVEL_PROGRAMS = [
+  {
+    id: 'prog-digiyatra',
+    code: 'DIGIYATRA',
+    title: 'DigiYatra Biometric Fast-Track',
+    discountText: 'Paperless facial biometric terminal entry & security at 24+ Indian airports',
+    tag: 'Airport Fast-Track',
+    category: 'Airport Utility',
+    applicableAirlines: ['IndiGo', 'Air India', 'Air India Express', 'Akasa Air', 'SpiceJet'],
+    officialUrl: 'https://www.digiyatrafoundation.com',
+    expiry: 'Free via DigiYatra Mobile App'
+  },
+  {
+    id: 'prog-indigo-bluchip',
+    code: '6E BLUCHIP',
+    title: 'IndiGo BluChip Loyalty',
+    discountText: 'Earn BluChips on direct IndiGo flights & add-ons with zero blackout dates',
+    tag: 'Airline Loyalty',
+    category: 'Loyalty',
+    applicableAirlines: ['IndiGo'],
+    officialUrl: 'https://www.goindigo.in/loyalty/bluchip.html',
+    expiry: 'Direct booking avoids third-party convenience fees'
+  },
+  {
+    id: 'prog-ai-maharaja',
+    code: 'MAHARAJA CLUB',
+    title: 'Air India Maharaja Club',
+    discountText: 'Earn Maharaja Points across Air India & Star Alliance with complimentary cabin meals',
+    tag: 'Full-Service',
+    category: 'Loyalty',
+    applicableAirlines: ['Air India'],
+    officialUrl: 'https://www.airindia.com/in/en/maharaja-club.html',
+    expiry: 'Free membership • Includes ex-Vistara network'
+  },
+  {
+    id: 'prog-student-concession',
+    code: 'STUDENT FARE',
+    title: 'DGCA Student Fare & Extra Baggage',
+    discountText: 'Up to 10% base fare concession + 10kg extra check-in baggage with valid Student ID',
+    tag: 'Special Fare',
+    category: 'Concession',
+    applicableAirlines: ['IndiGo', 'Air India', 'Air India Express', 'Akasa Air', 'SpiceJet'],
+    officialUrl: 'https://www.goindigo.in/add-on-services/student-discount.html',
+    expiry: 'Valid college photo ID required at airport check-in'
+  },
+  {
+    id: 'prog-senior-armed',
+    code: 'SENIOR & DEFENCE',
+    title: 'Senior Citizen (60+) & Armed Forces Fares',
+    discountText: 'Official carrier fare concessions & priority boarding for 60+ seniors and Defence personnel',
+    tag: 'Special Fare',
+    category: 'Concession',
+    applicableAirlines: ['IndiGo', 'Air India', 'Air India Express', 'SpiceJet'],
+    officialUrl: 'https://www.airindia.com/in/en/book/special-offers/concessionary-fares.html',
+    expiry: 'Selectable under Special Fares on airline websites'
   }
-  const varianceMin = (Math.abs(hash) % 13) - 6; // -6 to +6 min variance
-
-  let durationMinutes = 70;
-  if (dist < 450) {
-    durationMinutes = Math.round(45 + (dist / 11.5)) + (Math.abs(hash) % 8);
-  } else if (dist < 1500) {
-    durationMinutes = Math.round(38 + (dist / 12.8)) + varianceMin;
-  } else {
-    durationMinutes = Math.round(35 + (dist / 13.2)) + varianceMin;
-  }
-  durationMinutes = Math.max(45, durationMinutes);
-
-  const durH = Math.floor(durationMinutes / 60);
-  const durM = durationMinutes % 60;
-  const durationStr = `${durH}h ${durM.toString().padStart(2, '0')}m`;
-
-  // Compute coherent departure and arrival from current progress
-  const safeProgress = Math.max(0.06, Math.min(0.94, progress));
-  const elapsedMinutes = Math.round(safeProgress * durationMinutes);
-  const depTimeMs = now.getTime() - (elapsedMinutes * 60 * 1000);
-  const arrTimeMs = depTimeMs + (durationMinutes * 60 * 1000);
-
-  const depDate = new Date(depTimeMs);
-  const arrDate = new Date(arrTimeMs);
-
-  const formatTime = (d) => {
-    let hours = d.getHours();
-    const minutes = d.getMinutes();
-    const ampm = hours >= 12 ? 'PM' : 'AM';
-    hours = hours % 12;
-    hours = hours ? hours : 12;
-    return `${hours.toString().padStart(2, '0')}:${minutes.toString().padStart(2, '0')} ${ampm}`;
-  };
-
-  return {
-    duration: durationStr,
-    durationMinutes,
-    departureTime: formatTime(depDate),
-    arrivalTime: formatTime(arrDate)
-  };
-}
-
+];
 
 class FlightStore {
   constructor() {
-    this.deals = JSON.parse(JSON.stringify(ACTIVE_DEALS));
-    this.userAddedFlights = [];
-    this.liveFlightsMap = new Map();
+    this.deals = OFFICIAL_TRAVEL_PROGRAMS;
+    this.watchlistFlights = [];
     this.isMongoConnected = false;
     this.mongoModel = null;
-    this.lastOpenSkyFetchTime = null;
-    this.isFetchingLive = false;
 
-    // Load initial snapshot if available, or fall back to INITIAL_FLIGHTS
-    const snapshotPath = path.join(__dirname, '..', 'public', 'data', 'live-flights-snapshot.json');
-    if (fs.existsSync(snapshotPath)) {
-      try {
-        const raw = fs.readFileSync(snapshotPath, 'utf8');
-        const initialParsed = JSON.parse(raw);
-        if (Array.isArray(initialParsed) && initialParsed.length > 0) {
-          initialParsed.forEach(f => {
-            if (f.origin && f.destination && (f.duration === '2h 15m' || f.departureTime === '06:45 AM' || !f.duration)) {
-              const sched = calculateAuthenticSchedule(f.origin, f.destination, f.icao24, f.progress || 0.5);
-              f.duration = sched.duration;
-              f.durationMinutes = sched.durationMinutes;
-              f.departureTime = sched.departureTime;
-              f.arrivalTime = sched.arrivalTime;
-            }
-            this.liveFlightsMap.set(f.id, f);
-          });
-          console.log(`✈️ [Store] Loaded ${initialParsed.length} genuine live ADS-B flights with authentic timetables.`);
-        }
-      } catch (err) {
-        console.warn('⚠️ [Store] Could not read live snapshot, falling back:', err.message);
-      }
-    }
-
-    if (this.liveFlightsMap.size === 0) {
-      INITIAL_FLIGHTS.forEach(f => this.liveFlightsMap.set(f.id, f));
-    }
-
-    this.rebuildFlightsArray();
-
-    // Trigger immediate live fetch from OpenSky Network
-    this.fetchOpenSkyLiveData();
-
-    // Poll OpenSky every 10-12s for fresh genuine ADS-B vectors
-    setInterval(() => this.fetchOpenSkyLiveData(), 11000);
-
-    // Run dead-reckoning position advance every 2.5s between ADS-B bursts
-    setInterval(() => this.deadReckonLivePositions(), 2500);
+    adsbService.pollLiveAirspace();
+    setInterval(() => adsbService.pollLiveAirspace(), 25000);
+    setInterval(() => adsbService.deadReckonStep(), 2500);
   }
 
   setMongoModel(model) {
     this.mongoModel = model;
   }
 
-  setMongoStatus(status) {
+  async setMongoStatus(status) {
     this.isMongoConnected = status;
-  }
-
-  rebuildFlightsArray() {
-    this.flights = [...this.userAddedFlights, ...Array.from(this.liveFlightsMap.values())];
-  }
-
-  async fetchOpenSkyLiveData() {
-    if (this.isFetchingLive) return;
-    this.isFetchingLive = true;
-
-    try {
-      // Subcontinent bounding box (covers major Indian metros, domestic corridors and international gateways)
-      const url = 'https://opensky-network.org/api/states/all?lamin=8.0&lomin=68.0&lamax=35.0&lomax=95.0';
-      const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 7000);
-
-      const res = await fetch(url, { signal: controller.signal });
-      clearTimeout(timeoutId);
-
-      if (!res.ok) {
-        throw new Error(`OpenSky returned HTTP ${res.status}`);
-      }
-
-      const data = await res.json();
-      if (!data.states || !Array.isArray(data.states)) {
-        return;
-      }
-
-      const airportList = Object.values(AIRPORTS);
-      const incomingIds = new Set();
-
-      data.states.forEach(state => {
-        const icao24 = state[0];
-        const lon = state[5];
-        const lat = state[6];
-        if (lon === null || lat === null || !icao24) return;
-
-        const id = `live-${icao24}`;
-        incomingIds.add(id);
-
-        const rawCallsign = (state[1] || '').trim();
-        const originCountry = state[2] || 'Unknown';
-        const altMeters = state[7] || 0;
-        const altitude = Math.round(altMeters * 3.28084);
-        const onGround = !!state[8];
-        const velocityMs = state[9] || 0;
-        const speed = Math.round(velocityMs * 1.94384);
-        const heading = Math.round(state[10] || 0);
-        const vRateMs = state[11] || 0;
-        const verticalRate = Math.round(vRateMs * 196.85);
-        const squawk = state[14] || '2000';
-
-        const prefixMatch = rawCallsign.match(/^[A-Z]{2,3}/);
-        const prefix = prefixMatch ? prefixMatch[0] : '';
-        const airlineInfo = AIRLINE_ICAO_MAP[prefix] || {
-          name: originCountry === 'India' ? 'Indian Airway Service' : `${originCountry} International`,
-          code: prefix ? prefix.slice(0, 2) : 'FL',
-          aircraft: altitude > 30000 ? 'Boeing 787' : 'Airbus A320neo',
-          hub: 'DEL'
-        };
-
-        const callsign = rawCallsign || `${airlineInfo.code}-${icao24.slice(-4).toUpperCase()}`;
-
-        // Find closest hub behind and destination hub ahead along true track
-        let nearestAirport = airportList[0];
-        let nearestDist = Infinity;
-        let aheadAirport = null;
-        let aheadDist = Infinity;
-
-        airportList.forEach(ap => {
-          const d = getDistanceKm(lat, lon, ap.lat, ap.lon);
-          if (d < nearestDist) {
-            nearestDist = d;
-            nearestAirport = ap;
-          }
-          const bearing = getBearing(lat, lon, ap.lat, ap.lon);
-          const diff = Math.abs((bearing - heading + 540) % 360 - 180);
-          if (diff < 60 && d < aheadDist && d > 30) {
-            aheadDist = d;
-            aheadAirport = ap;
-          }
+    if (status && this.mongoModel) {
+      try {
+        await this.mongoModel.deleteMany({
+          $or: [
+            { flightNumber: /^TEST-/i },
+            { airline: { $in: ['AeroGlobal Airways', 'AeroTrack Direct', 'Watchlist Entry'] } }
+          ]
         });
-
-        const destination = aheadAirport || (nearestAirport.code === 'DEL' ? AIRPORTS.BOM : AIRPORTS.DEL);
-        const origin = (destination.code === nearestAirport.code) ? (nearestAirport.code === 'DEL' ? AIRPORTS.BOM : AIRPORTS.DEL) : nearestAirport;
-
-        let status = 'In Flight';
-        if (onGround) status = 'On Ground';
-        else if (altitude < 4000 && verticalRate < -200) status = 'Final Approach';
-        else if (altitude < 6000 && verticalRate > 300) status = 'Climbing';
-        else if (verticalRate < -300) status = 'Descending';
-        else if (altitude >= 25000) status = 'Cruising';
-
-        const totalDist = getDistanceKm(origin.lat, origin.lon, destination.lat, destination.lon);
-        const remainingDist = getDistanceKm(lat, lon, destination.lat, destination.lon);
-        const progress = Math.max(0.05, Math.min(0.95, 1 - (remainingDist / (totalDist || 1))));
-
-        const isDomestic = origin.country === 'India' && destination.country === 'India';
-        const basePrice = isDomestic ? Math.round(3400 + Math.random() * 3200) : Math.round(22000 + Math.random() * 25000);
-        const currentPrice = Math.round(basePrice * (0.88 + Math.random() * 0.25));
-
-        const existing = this.liveFlightsMap.get(id);
-        const flightObj = {
-          id,
-          _id: id,
-          icao24,
-          flightNumber: callsign,
-          airline: airlineInfo.name,
-          airlineCode: airlineInfo.code,
-          originCountry,
-          flightType: isDomestic ? 'domestic' : 'international',
-          origin,
-          destination,
-          currentLat: lat,
-          currentLon: lon,
-          altitude,
-          speed,
-          heading,
-          verticalRate,
-          squawk,
-          status,
-          progress: Math.round(progress * 100) / 100,
-          aircraft: airlineInfo.aircraft,
-          departureTime: (!existing || existing.departureTime === '06:45 AM') ? calculateAuthenticSchedule(origin, destination, icao24, progress).departureTime : existing.departureTime,
-          arrivalTime: (!existing || existing.arrivalTime === '09:10 AM') ? calculateAuthenticSchedule(origin, destination, icao24, progress).arrivalTime : existing.arrivalTime,
-          duration: (!existing || existing.duration === '2h 15m') ? calculateAuthenticSchedule(origin, destination, icao24, progress).duration : existing.duration,
-          durationMinutes: (!existing || existing.durationMinutes === 135) ? calculateAuthenticSchedule(origin, destination, icao24, progress).durationMinutes : existing.durationMinutes,
-          stops: 0,
-          stopDetails: 'Direct Non-stop',
-          terminal: existing?.terminal || `T${Math.floor(Math.random() * 3) + 1}`,
-          gate: existing?.gate || `${Math.floor(Math.random() * 30) + 1}A`,
-          baggageClaim: existing?.baggageClaim || `Belt ${Math.floor(Math.random() * 6) + 1}`,
-          basePrice: existing?.basePrice || basePrice,
-          currentPrice: existing?.currentPrice || currentPrice,
-          currency: 'INR',
-          seatsAvailable: existing?.seatsAvailable || Math.floor(Math.random() * 28) + 4,
-          rating: 4.6,
-          amenities: {
-            wifi: !isDomestic,
-            extraLegroom: true,
-            meals: 'Hot In-flight Catering',
-            power: true,
-            usb: true,
-            digiYatra: true,
-            baggage: isDomestic ? '15kg Check-in + 7kg Cabin' : '2x23kg Check-in + 7kg Cabin'
-          },
-          convenienceScore: existing?.convenienceScore || Math.floor(Math.random() * 12) + 87,
-          convenienceHighlights: ['Genuine ADS-B Telemetry', `Transponder SQK ${squawk}`, 'Physical Radar Track'],
-          source: 'OpenSky Network Live ADS-B',
-          isGenuineLiveData: true,
-          lastContact: state[4] || Date.now()
-        };
-
-        this.liveFlightsMap.set(id, flightObj);
-      });
-
-      this.lastOpenSkyFetchTime = new Date();
-      this.rebuildFlightsArray();
-      console.log(`📡 [OpenSky] Synchronized ${incomingIds.size} genuine live ADS-B aircraft.`);
-    } catch (err) {
-      console.warn(`⚠️ [OpenSky Notice] Polling deferred (${err.message}). Maintaining active tracked fleet.`);
-    } finally {
-      this.isFetchingLive = false;
+        const docs = await this.mongoModel.find().sort({ timestamp: -1 }).limit(50).lean();
+        if (docs.length > 0) {
+          this.watchlistFlights = docs
+            .filter((d) => !/^TEST-/i.test(d.flightNumber || ''))
+            .map((d) => this.buildWatchlistObject({
+              id: String(d._id),
+              flightNumber: d.flightNumber,
+              origin: d.origin,
+              destination: d.destination,
+              airline: d.airline,
+              status: d.status,
+              departureTime: d.departureTime,
+              arrivalTime: d.arrivalTime,
+              terminal: d.terminal,
+              gate: d.gate,
+              notes: d.notes,
+              timestamp: d.timestamp
+            }));
+        }
+      } catch (e) {}
     }
   }
 
-  deadReckonLivePositions() {
-    // Advance aircraft smoothly along their true heading vector (speed in knots converted to lat/lon shift)
-    const dtHours = 2.5 / 3600;
-    this.liveFlightsMap.forEach(flight => {
-      if (flight.status === 'On Ground' || !flight.speed) return;
-
-      const distanceNm = flight.speed * dtHours;
-      const headingRad = (flight.heading * Math.PI) / 180;
-      // 1 nautical mile = 1 minute of latitude = 1/60 degree
-      const dLat = (distanceNm * Math.cos(headingRad)) / 60;
-      const avgLat = flight.currentLat * (Math.PI / 180);
-      const cosLat = Math.cos(avgLat) || 1;
-      const dLon = (distanceNm * Math.sin(headingRad)) / (60 * cosLat);
-
-      flight.currentLat = Math.round((flight.currentLat + dLat) * 10000) / 10000;
-      flight.currentLon = Math.round((flight.currentLon + dLon) * 10000) / 10000;
-    });
-
-    this.rebuildFlightsArray();
+  get flights() {
+    return [...this.watchlistFlights, ...adsbService.getFlights()];
   }
 
   getAllFlights(filters = {}) {
-    let result = [...this.flights];
+    let result = this.flights;
 
-    // Domestic vs International filter
-    if (filters.flightType && filters.flightType !== 'all') {
-      result = result.filter(f => f.flightType === filters.flightType);
+    if (filters.verifiedOnly === 'true') {
+      result = result.filter((f) => f.routeVerified === true || f.isWatchlist === true);
     }
 
-    // Search query (flightNumber, callsign, airline, city, airport code, icao24, squawk)
+    if (filters.flightType && filters.flightType !== 'all') {
+      result = result.filter((f) => f.flightType === filters.flightType);
+    }
+
     if (filters.search) {
       const q = filters.search.toLowerCase().trim();
-      result = result.filter(f =>
+      result = result.filter((f) =>
         (f.flightNumber && f.flightNumber.toLowerCase().includes(q)) ||
+        (f.callsign && f.callsign.toLowerCase().includes(q)) ||
+        (f.registration && f.registration.toLowerCase().includes(q)) ||
         (f.icao24 && f.icao24.toLowerCase().includes(q)) ||
         (f.squawk && f.squawk.toLowerCase().includes(q)) ||
         (f.airline && f.airline.toLowerCase().includes(q)) ||
+        (f.aircraft && f.aircraft.toLowerCase().includes(q)) ||
         (f.origin?.city && f.origin.city.toLowerCase().includes(q)) ||
         (f.destination?.city && f.destination.city.toLowerCase().includes(q)) ||
         (f.origin?.code && f.origin.code.toLowerCase().includes(q)) ||
-        (f.destination?.code && f.destination.code.toLowerCase().includes(q)) ||
-        (f.originCountry && f.originCountry.toLowerCase().includes(q))
+        (f.destination?.code && f.destination.code.toLowerCase().includes(q))
       );
     }
 
-    // Origin airport or city filter
     if (filters.origin && filters.origin !== 'all') {
       const orig = filters.origin.toUpperCase().trim();
-      result = result.filter(f => (f.origin?.code === orig || (f.origin?.city && f.origin.city.toUpperCase().includes(orig))));
+      result = result.filter(
+        (f) => f.origin?.code === orig || (f.origin?.city && f.origin.city.toUpperCase().includes(orig))
+      );
     }
 
-    // Destination airport or city filter
     if (filters.destination && filters.destination !== 'all') {
       const dest = filters.destination.toUpperCase().trim();
-      result = result.filter(f => (f.destination?.code === dest || (f.destination?.city && f.destination.city.toUpperCase().includes(dest))));
+      result = result.filter(
+        (f) => f.destination?.code === dest || (f.destination?.city && f.destination.city.toUpperCase().includes(dest))
+      );
     }
 
-    // Filter by stops
-    if (filters.stops !== undefined && filters.stops !== 'all') {
-      const stopsNum = parseInt(filters.stops, 10);
-      result = result.filter(f => (f.stops || 0) === stopsNum);
-    }
-
-    // Filter by max price
-    if (filters.maxPrice) {
-      result = result.filter(f => (f.currentPrice || f.basePrice) <= Number(filters.maxPrice));
-    }
-
-    // Filter by convenience score
-    if (filters.minConvenience) {
-      result = result.filter(f => (f.convenienceScore || 70) >= Number(filters.minConvenience));
-    }
-
-    // Filter by amenities
-    if (filters.wifi === 'true') {
-      result = result.filter(f => f.amenities?.wifi === true);
-    }
-    if (filters.extraLegroom === 'true') {
-      result = result.filter(f => f.amenities?.extraLegroom === true);
-    }
-    if (filters.digiYatra === 'true') {
-      result = result.filter(f => f.amenities?.digiYatra === true);
-    }
-
-    // Sorting
-    if (filters.sortBy) {
-      if (filters.sortBy === 'price-low') {
-        result.sort((a, b) => (a.currentPrice || 0) - (b.currentPrice || 0));
-      } else if (filters.sortBy === 'duration') {
-        result.sort((a, b) => (a.durationMinutes || 0) - (b.durationMinutes || 0));
-      } else if (filters.sortBy === 'convenience') {
-        result.sort((a, b) => (b.convenienceScore || 0) - (a.convenienceScore || 0));
-      } else if (filters.sortBy === 'rating') {
-        result.sort((a, b) => (b.rating || 0) - (a.rating || 0));
+    result.sort((a, b) => {
+      if (Boolean(a.isWatchlist) !== Boolean(b.isWatchlist)) {
+        return Number(Boolean(a.isWatchlist)) - Number(Boolean(b.isWatchlist));
       }
-    }
+      if (Boolean(b.routeVerified) !== Boolean(a.routeVerified)) {
+        return Number(Boolean(b.routeVerified)) - Number(Boolean(a.routeVerified));
+      }
+      return (b.altitude || 0) - (a.altitude || 0);
+    });
 
     return result;
   }
@@ -422,132 +171,163 @@ class FlightStore {
   getFlightById(id) {
     if (!id) return null;
     const cleanId = String(id).toLowerCase().trim();
-    return this.flights.find(f =>
-      (f.id && f.id.toLowerCase() === cleanId) ||
-      (f._id && String(f._id).toLowerCase() === cleanId) ||
-      (f.flightNumber && f.flightNumber.toLowerCase() === cleanId) ||
-      (f.icao24 && f.icao24.toLowerCase() === cleanId)
+    return this.flights.find(
+      (f) =>
+        (f.id && f.id.toLowerCase() === cleanId) ||
+        (f._id && String(f._id).toLowerCase() === cleanId) ||
+        (f.flightNumber && f.flightNumber.toLowerCase() === cleanId) ||
+        (f.callsign && f.callsign.toLowerCase() === cleanId) ||
+        (f.icao24 && f.icao24.toLowerCase() === cleanId)
     );
   }
 
-  addFlight(data) {
-    const id = 'fl-usr-' + Date.now().toString(36);
+  async getEnrichedFlightById(id) {
+    const flight = this.getFlightById(id);
+    if (!flight) return null;
+    if (!flight.isGenuineLiveData) return flight;
+    return adsbService.enrichSelectedFlight(flight);
+  }
+
+  buildWatchlistObject(data) {
+    const id = data.id || 'watch-' + Date.now().toString(36);
+    const originCode = (data.origin || 'DEL').toUpperCase().trim();
     const destCode = (data.destination || 'BOM').toUpperCase().trim();
+
+    const originAirport = AIRPORTS[originCode] || {
+      code: originCode,
+      name: `${originCode} Airport`,
+      city: originCode,
+      country: 'India',
+      lat: 28.5562,
+      lon: 77.1
+    };
     const destAirport = AIRPORTS[destCode] || {
       code: destCode,
-      name: `${data.destination} Airport`,
-      city: data.destination,
+      name: `${destCode} Airport`,
+      city: destCode,
       country: 'India',
-      lat: 19.0896 + (Math.random() - 0.5) * 4,
-      lon: 72.8656 + (Math.random() - 0.5) * 4
+      lat: 19.0896,
+      lon: 72.8656
     };
 
-    const originCode = (data.origin || 'DEL').toUpperCase().trim();
-    const originAirport = AIRPORTS[originCode] || AIRPORTS.DEL;
+    const isDomestic = originAirport.country === 'India' && destAirport.country === 'India';
+    const distKm = Math.round(getDistanceKm(originAirport.lat, originAirport.lon, destAirport.lat, destAirport.lon));
+    const estMins = estimateBlockDurationMinutes(originAirport, destAirport) || 120;
 
-    const isDomestic = destAirport.country === 'India' && originAirport.country === 'India';
-    const basePrice = Number(data.basePrice) || (isDomestic ? Math.round(3500 + Math.random() * 3000) : Math.round(25000 + Math.random() * 40000));
-    const currentPrice = Number(data.currentPrice) || basePrice;
-
-    const newFlight = {
+    return {
       id,
       _id: id,
-      icao24: (Math.random() * 0xFFFFFF << 0).toString(16).padStart(6, '0'),
-      flightNumber: (data.flightNumber || 'AT-101').toUpperCase(),
-      airline: data.airline || 'AeroTrack Direct',
-      airlineCode: (data.flightNumber ? data.flightNumber.split('-')[0] : 'AT').toUpperCase(),
+      isWatchlist: true,
+      icao24: null,
+      callsign: (data.flightNumber || 'WATCH-1').toUpperCase().trim(),
+      flightNumber: (data.flightNumber || 'WATCH-1').toUpperCase().trim(),
+      airline: data.airline || 'Watchlist Corridor',
+      airlineCode: (data.flightNumber ? data.flightNumber.split(/[-\s]/)[0] : 'WL').toUpperCase().slice(0, 3),
+      originCountry: originAirport.country,
       flightType: isDomestic ? 'domestic' : 'international',
+      registration: null,
+      aircraft: data.aircraft || 'Tracked Flight',
       origin: originAirport,
       destination: destAirport,
-      aircraft: data.aircraft || 'Airbus A321neo',
-      departureTime: data.departureTime || '08:00 AM',
-      arrivalTime: data.arrivalTime || '10:15 AM',
-      duration: data.duration || '2h 15m',
-      durationMinutes: data.durationMinutes || 135,
-      stops: data.stops !== undefined ? Number(data.stops) : 0,
-      stopDetails: Number(data.stops) === 0 ? 'Direct Non-stop' : `${data.stops} Stop Transit`,
-      status: data.status || 'In Flight',
-      terminal: data.terminal || 'T3',
-      gate: data.gate || `${Math.floor(Math.random() * 30) + 1}A`,
-      baggageClaim: data.baggageClaim || `Belt ${Math.floor(Math.random() * 6) + 1}`,
-      progress: 0.35,
-      altitude: 34000,
-      speed: 460,
-      heading: 210,
+      routeVerified: false,
+      routeSource: 'User Watchlist',
+      currentLat: (originAirport.lat + destAirport.lat) / 2,
+      currentLon: (originAirport.lon + destAirport.lon) / 2,
+      altitude: data.status === 'On Ground' ? 0 : 34000,
+      speed: data.status === 'On Ground' ? 0 : 450,
+      heading: 180,
       verticalRate: 0,
-      squawk: '2105',
-      basePrice,
-      currentPrice,
+      squawk: null,
+      status: data.status || 'Watchlist',
+      progress: 0.5,
+      distanceKm: distKm,
+      distanceRemainingKm: Math.round(distKm / 2),
+      estimatedBlockDuration: formatDuration(estMins),
+      departureTime: data.departureTime || null,
+      arrivalTime: data.arrivalTime || null,
+      terminal: data.terminal || null,
+      gate: data.gate || null,
+      notes: data.notes || '',
+      currentPrice: null,
+      basePrice: null,
       currency: 'INR',
-      seatsAvailable: 22,
-      rating: 4.5,
-      amenities: {
-        wifi: !isDomestic,
-        extraLegroom: true,
-        meals: 'Complimentary In-flight Dining',
-        power: true,
-        usb: true,
-        digiYatra: true,
-        baggage: isDomestic ? '15kg Check-in + 7kg Cabin' : '2x23kg Check-in + 7kg Cabin'
-      },
-      convenienceScore: 92,
-      convenienceHighlights: ['Verified Operational Corridor', 'Direct Hub Link', 'Monitored Flight Track'],
-      source: 'User Dispatched Operational Flight',
-      isGenuineLiveData: true,
-      timestamp: new Date()
+      source: 'Personal Watchlist',
+      isGenuineLiveData: false,
+      timestamp: data.timestamp || new Date().toISOString()
     };
+  }
 
-    const pos = calculateLivePosition(newFlight.origin, newFlight.destination, newFlight.progress);
-    newFlight.currentLat = pos.lat;
-    newFlight.currentLon = pos.lon;
-    newFlight.heading = pos.heading;
+  addFlight(data) {
+    const entry = this.buildWatchlistObject(data);
+    this.watchlistFlights.unshift(entry);
+    return entry;
+  }
 
-    this.userAddedFlights.unshift(newFlight);
-    this.rebuildFlightsArray();
-    return newFlight;
+  updateFlight(id, patch = {}) {
+    const cleanId = String(id).toLowerCase().trim();
+    const idx = this.watchlistFlights.findIndex(
+      (f) => f.id.toLowerCase() === cleanId || (f._id && String(f._id).toLowerCase() === cleanId)
+    );
+    if (idx === -1) return null;
+
+    const existing = this.watchlistFlights[idx];
+    const updated = this.buildWatchlistObject({
+      id: existing.id,
+      flightNumber: patch.flightNumber ?? existing.flightNumber,
+      origin: patch.origin ?? existing.origin?.code,
+      destination: patch.destination ?? existing.destination?.code,
+      airline: patch.airline ?? existing.airline,
+      status: patch.status ?? existing.status,
+      departureTime: patch.departureTime !== undefined ? patch.departureTime : existing.departureTime,
+      arrivalTime: patch.arrivalTime !== undefined ? patch.arrivalTime : existing.arrivalTime,
+      terminal: patch.terminal !== undefined ? patch.terminal : existing.terminal,
+      gate: patch.gate !== undefined ? patch.gate : existing.gate,
+      notes: patch.notes !== undefined ? patch.notes : existing.notes,
+      timestamp: existing.timestamp
+    });
+
+    this.watchlistFlights[idx] = updated;
+    return updated;
   }
 
   deleteFlight(id) {
     const cleanId = String(id).toLowerCase().trim();
-    const userIdx = this.userAddedFlights.findIndex(f => f.id.toLowerCase() === cleanId || f.flightNumber.toLowerCase() === cleanId);
-    if (userIdx !== -1) {
-      const removed = this.userAddedFlights.splice(userIdx, 1)[0];
-      this.rebuildFlightsArray();
-      return removed;
+    const watchIdx = this.watchlistFlights.findIndex(
+      (f) => f.id.toLowerCase() === cleanId || f.flightNumber.toLowerCase() === cleanId
+    );
+    if (watchIdx !== -1) {
+      return this.watchlistFlights.splice(watchIdx, 1)[0];
     }
-
-    const liveFlight = this.liveFlightsMap.get(id) || Array.from(this.liveFlightsMap.values()).find(f => f.flightNumber.toLowerCase() === cleanId);
-    if (liveFlight) {
-      this.liveFlightsMap.delete(liveFlight.id);
-      this.rebuildFlightsArray();
-      return liveFlight;
-    }
-
     return null;
   }
 
-  getPriceTrends(flightId) {
-    let flight = this.getFlightById(flightId);
-    if (!flight) {
-      flight = this.flights[0] || {
-        id: 'generic-1',
-        flightNumber: 'AI-804',
-        origin: AIRPORTS.DEL,
-        destination: AIRPORTS.BOM,
-        airline: 'Air India',
-        basePrice: 4800,
-        currentPrice: 4250
-      };
+  async searchCorridor(params) {
+    return liveSearchService.searchCorridor(params, adsbService.getFlights());
+  }
+
+  async getPriceTrends({ flightId, origin, destination, cabin, tripType } = {}) {
+    let origCode = origin ? origin.toUpperCase() : null;
+    let destCode = destination ? destination.toUpperCase() : null;
+    const targetFlight = flightId ? this.getFlightById(flightId) : null;
+
+    if (!origCode || !destCode) {
+      if (targetFlight?.origin?.code && targetFlight?.destination?.code) {
+        origCode = targetFlight.origin.code;
+        destCode = targetFlight.destination.code;
+      } else {
+        const firstVerified = this.flights.find((f) => f.routeVerified && f.origin?.code && f.destination?.code);
+        origCode = origCode || firstVerified?.origin?.code || 'DEL';
+        destCode = destCode || firstVerified?.destination?.code || 'BOM';
+      }
     }
 
+    const intel = await liveSearchService.getLivePriceIntel(origCode, destCode, { cabin, tripType });
     return {
-      flightId: flight.id,
-      flightNumber: flight.flightNumber,
-      origin: flight.origin,
-      destination: flight.destination,
-      airline: flight.airline,
-      currency: 'INR',
-      ...generatePriceTrend(flight.basePrice || 4500, flight.currentPrice || 4200)
+      flightId: targetFlight?.id || `${origCode}-${destCode}`,
+      flightNumber: targetFlight?.flightNumber || `${origCode} ➔ ${destCode}`,
+      airline: targetFlight?.airline || 'Live Route Market',
+      verifyLinks: liveSearchService.buildVerifyLinks({ origin: origCode, destination: destCode, cabin }),
+      ...intel
     };
   }
 
@@ -556,60 +336,89 @@ class FlightStore {
   }
 
   getRecommendations() {
-    if (this.flights.length === 0) return {};
+    const live = adsbService.getFlights();
+    const verified = live.filter((f) => f.routeVerified);
+    if (verified.length === 0) {
+      return { mode: 'waiting_for_live_routes', items: [] };
+    }
 
-    const sortedByPrice = [...this.flights].sort((a, b) => (a.currentPrice || 5000) - (b.currentPrice || 5000));
-    const sortedByDuration = [...this.flights].sort((a, b) => (a.durationMinutes || 120) - (b.durationMinutes || 120));
-    const sortedByConvenience = [...this.flights].sort((a, b) => (b.convenienceScore || 80) - (a.convenienceScore || 80));
-
-    const minPrice = sortedByPrice[0].currentPrice || 3500;
-    const maxPrice = sortedByPrice[sortedByPrice.length - 1].currentPrice || minPrice + 1;
-    const minDur = sortedByDuration[0].durationMinutes || 100;
-    const maxDur = sortedByDuration[sortedByDuration.length - 1].durationMinutes || minDur + 1;
-
-    const scoredFlights = this.flights.map(f => {
-      const priceScore = 1 - (((f.currentPrice || 4000) - minPrice) / (maxPrice - minPrice || 1));
-      const durScore = 1 - (((f.durationMinutes || 120) - minDur) / (maxDur - minDur || 1));
-      const convScore = (f.convenienceScore || 80) / 100;
-      const overallScore = Math.round((priceScore * 40 + convScore * 35 + durScore * 25));
-
-      return {
-        ...f,
-        compositeScore: overallScore
-      };
-    });
-
-    scoredFlights.sort((a, b) => b.compositeScore - a.compositeScore);
-
-    const bestOverall = scoredFlights[0] || this.flights[0];
-    const cheapest = sortedByPrice[0] || this.flights[0];
-    const fastest = sortedByDuration[0] || this.flights[0];
-    const mostConvenient = sortedByConvenience[0] || this.flights[0];
+    const fastestAirborne = [...verified].sort((a, b) => (b.speed || 0) - (a.speed || 0))[0];
+    const highestAltitude = [...verified].sort((a, b) => (b.altitude || 0) - (a.altitude || 0))[0];
+    const closestArrival = [...verified]
+      .filter((f) => f.status !== 'On Ground' && f.distanceRemainingKm != null)
+      .sort((a, b) => a.distanceRemainingKm - b.distanceRemainingKm)[0] || verified[0];
 
     return {
-      bestOverall: {
-        ...bestOverall,
-        recommendationBadge: 'AeroTrack Choice: Best Overall',
-        recommendationReason: `Unmatched balance on active flight corridors: verified transponder track, high convenience (${bestOverall.convenienceScore}/100), and competitive fare (₹${(bestOverall.currentPrice || 4500).toLocaleString('en-IN')}).`
-      },
-      cheapest: {
-        ...cheapest,
-        recommendationBadge: 'Cheapest Option',
-        recommendationReason: `Lowest fare across currently tracked flights at ₹${(cheapest.currentPrice || 3500).toLocaleString('en-IN')}, saving up to ₹${Math.round((maxPrice - (cheapest.currentPrice || 3500))).toLocaleString('en-IN')}.`
-      },
-      fastest: {
-        ...fastest,
-        recommendationBadge: 'Fastest Travel Time',
-        recommendationReason: `Direct radar corridor in just ${fastest.duration || '2h 10m'} with genuine ground speed ${fastest.speed || 450} knots.`
-      },
-      mostConvenient: {
-        ...mostConvenient,
-        recommendationBadge: 'Maximum Comfort & Convenience',
-        recommendationReason: `Top convenience rating (${mostConvenient.convenienceScore}/100) with DigiYatra fast-track, premium amenities, and direct live radar monitoring.`
+      mode: 'live_airspace',
+      fastestAirborne: fastestAirborne
+        ? {
+            ...fastestAirborne,
+            recommendationBadge: 'Fastest Live Ground Speed',
+            recommendationReason: `${fastestAirborne.flightNumber} (${fastestAirborne.airline}) at ${fastestAirborne.speed} kts on ${fastestAirborne.origin.code} → ${fastestAirborne.destination.code}.`
+          }
+        : null,
+      highestCruise: highestAltitude
+        ? {
+            ...highestAltitude,
+            recommendationBadge: 'Highest Flight Level',
+            recommendationReason: `${highestAltitude.flightNumber} cruising at ${highestAltitude.altitude.toLocaleString()} ft (${highestAltitude.aircraft}).`
+          }
+        : null,
+      nearestArrival: closestArrival
+        ? {
+            ...closestArrival,
+            recommendationBadge: 'Closest to Arrival',
+            recommendationReason: `${closestArrival.flightNumber} is ${closestArrival.distanceRemainingKm} km from ${closestArrival.destination.city} (est. in ${closestArrival.remainingStr || '—'}).`
+          }
+        : null
+    };
+  }
+
+  getFleetSummary() {
+    const live = adsbService.getFlights();
+    const byAirline = new Map();
+    const byAircraft = new Map();
+
+    live.forEach((f) => {
+      const aName = f.airline || 'Other';
+      byAirline.set(aName, (byAirline.get(aName) || 0) + 1);
+      const acName = f.aircraft || 'Unknown';
+      if (acName !== 'Aircraft Type Pending') {
+        byAircraft.set(acName, (byAircraft.get(acName) || 0) + 1);
       }
+    });
+
+    return {
+      health: adsbService.getHealth(),
+      topAirlines: Array.from(byAirline.entries()).sort((a, b) => b[1] - a[1]).slice(0, 10).map(([name, count]) => ({ name, count })),
+      topAircraft: Array.from(byAircraft.entries()).sort((a, b) => b[1] - a[1]).slice(0, 8).map(([model, count]) => ({ model, count }))
+    };
+  }
+
+  getStats() {
+    const live = adsbService.getFlights();
+    const health = adsbService.getHealth();
+    return {
+      totalTracked: live.length,
+      inFlight: live.filter((f) => f.status !== 'On Ground' && f.status !== 'Taxiing').length,
+      onGround: live.filter((f) => f.status === 'On Ground' || f.status === 'Taxiing').length,
+      verifiedRoutes: live.filter((f) => f.routeVerified).length,
+      watchlistCount: this.watchlistFlights.length,
+      activeProgramsCount: this.deals.length,
+      telemetrySource: health.feedName,
+      isGenuineLiveData: health.connected,
+      lastSync: health.lastSync,
+      freeApis: [
+        'ADSB.lol 1090MHz Live Feed',
+        'OpenSky Network ADS-B',
+        'ADSBDB Callsign Routes',
+        'HexDB Airframe Registry',
+        'Planespotters.net Aircraft Photos',
+        'AviationWeather.gov Live METAR'
+      ],
+      databaseMode: this.isMongoConnected ? 'MongoDB + Live ADS-B' : 'Memory Store + Live ADS-B'
     };
   }
 }
 
-const flightStore = new FlightStore();
-module.exports = flightStore;
+module.exports = new FlightStore();

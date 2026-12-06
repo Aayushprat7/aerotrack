@@ -3,432 +3,198 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>AeroTrack — Flightradar24 Airspace & Price Intelligence Platform</title>
+  <title>AeroTrack — Live Air Traffic Radar</title>
 
-  <!-- Google Fonts -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&family=Outfit:wght@400;500;600;700;800&family=Rajdhani:wght@600;700&display=swap" rel="stylesheet">
-
-  <!-- Leaflet CSS for Aerospace Map -->
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="" />
-
-  <!-- AeroTrack Flightradar24 Stylesheet -->
   <link rel="stylesheet" href="css/style.css" />
 </head>
-<body>
+<body class="radar-page">
 
-  <!-- ========================================================================
-       TOP FLIGHTRADAR24 COMMAND BAR
-       ======================================================================== -->
+  <!-- Clean Flightradar24-Inspired Top Bar -->
   <header class="fr24-header">
-    <!-- Brand -->
-    <div class="fr24-brand" onclick="window.aeroApp.closeAllDrawers()">
-      <div class="fr24-brand-icon">✈️</div>
-      <div class="fr24-brand-text">AERO<span>TRACK</span></div>
-    </div>
+    <a href="index.html" class="fr24-brand" onclick="window.aeroApp?.closeAllDrawers()">
+      <div class="fr24-brand-icon" aria-hidden="true">✈</div>
+      <div class="fr24-brand-text">Aero<span>Track</span></div>
+    </a>
 
-    <!-- Integrated Search Input -->
-    <div class="fr24-search-box">
-      <span class="fr24-search-icon">🔍</span>
-      <input type="text" id="global-flight-search" class="fr24-search-input" placeholder="Search flight, airline, airport (DEL, BOM, AI, 6E)..." />
-      <span class="fr24-search-hint">/</span>
-    </div>
+    <search class="fr24-search-box">
+      <span class="fr24-search-icon" aria-hidden="true">⌕</span>
+      <input type="search" id="global-flight-search" class="fr24-search-input" aria-label="Find flights, registrations, or airports" placeholder="Find flights, reg (VT-), airline, IATA..." />
+      <span class="fr24-search-hint" aria-hidden="true">/</span>
+    </search>
 
-    <!-- Main Navigation Tabs -->
-    <nav class="fr24-nav-tabs">
-      <button class="fr24-nav-btn active" data-drawer="none" onclick="window.aeroApp.closeAllDrawers()">
-        <span>🛰️ Radar</span>
-      </button>
-      <button class="fr24-nav-btn" data-drawer="roster" onclick="window.aeroApp.openDrawer('roster')">
-        <span>📋 Flights</span>
-      </button>
-      <button class="fr24-nav-btn" data-drawer="prices" onclick="window.aeroApp.openDrawer('prices')">
-        <span>📈 Price AI</span>
-      </button>
-      <button class="fr24-nav-btn" data-drawer="deals" onclick="window.aeroApp.openDrawer('deals')">
-        <span>🎁 Deals</span>
-      </button>
-      <button class="fr24-nav-btn" data-drawer="fleet" onclick="window.aeroApp.openDrawer('fleet')">
-        <span>⚙️ Fleet</span>
-      </button>
-      <a href="report.html" class="fr24-nav-btn nav-report-highlight" style="text-decoration: none;" title="Comprehensive Academic & Research Specifications Report for Project Head">
-        <span>📑 Project Report</span>
-      </a>
+    <nav class="fr24-nav-tabs" aria-label="Primary Navigation">
+      <button type="button" class="fr24-nav-btn active" data-drawer="none" onclick="window.aeroApp.closeAllDrawers()">Live Radar</button>
+      <a href="flights.html" class="fr24-nav-btn" style="text-decoration: none;">Flights</a>
+      <a href="prices.html" class="fr24-nav-btn" style="text-decoration: none;">Price Intel</a>
+      <a href="deals.html" class="fr24-nav-btn" style="text-decoration: none;">Special Fares</a>
+      <a href="fleet.html" class="fr24-nav-btn" style="text-decoration: none;">Fleet & Watchlist</a>
+      <a href="report.html" class="fr24-nav-btn" style="text-decoration: none;">Report</a>
     </nav>
 
-    <!-- Right Controls: Map Layers, Status Ticker & Audio -->
     <div class="fr24-controls">
-      <!-- 1-Click Map Layer Switcher -->
-      <div class="fr24-layer-switcher">
-        <button class="layer-btn active" data-layer="topo" onclick="window.aeroApp.setLayer('topo')">🗺️ Terrain</button>
-        <button class="layer-btn" data-layer="satellite" onclick="window.aeroApp.setLayer('satellite')">🛰️ Satellite</button>
-        <button class="layer-btn" data-layer="dark" onclick="window.aeroApp.setLayer('dark')">🌊 Ocean</button>
+      <div class="fr24-layer-switcher" role="group" aria-label="Map view">
+        <button type="button" class="layer-btn active" data-layer="topo" onclick="window.aeroApp.setLayer('topo')">Map</button>
+        <button type="button" class="layer-btn" data-layer="satellite" onclick="window.aeroApp.setLayer('satellite')">Satellite</button>
+        <button type="button" class="layer-btn" data-layer="dark" onclick="window.aeroApp.setLayer('dark')">Ocean</button>
       </div>
 
-      <!-- Live Airborne Status -->
-      <div id="fr24-airborne-ticker" class="fr24-status-ticker" title="Streaming genuine ADS-B transponder telemetry via OpenSky Network">
-        <span style="color: var(--emerald-accent); font-size: 8px;">●</span> <span id="fr24-airborne-count">240 LIVE ADS-B</span>
-      </div>
-
-      <!-- Audio Toggle -->
-      <button id="fr24-audio-toggle" class="fr24-icon-btn" title="Toggle Procedural Audio (M)">
-        🔊
+      <button type="button" id="fr24-airborne-ticker" class="fr24-status-ticker" onclick="window.aeroApp.openDrawer('roster')" title="View live airborne aircraft list">
+        <span style="color: #34d399; font-size: 8px;">●</span>
+        <span id="fr24-airborne-count">SYNCING...</span>
       </button>
+
+      <button type="button" id="fr24-audio-toggle" class="fr24-icon-btn" aria-label="Toggle audio" title="Toggle Audio (M)">🔊</button>
     </div>
   </header>
 
-  <!-- ========================================================================
-       FULL-SCREEN MAP & RADAR CANVAS OVERLAY
-       ======================================================================== -->
+  <!-- Full-Screen Map -->
   <main class="fr24-map-container">
+    <h1 class="visually-hidden">AeroTrack Live Air Traffic Radar</h1>
     <div id="flight-radar-map"></div>
-    <canvas id="radar-sweep-canvas" class="fr24-canvas-overlay"></canvas>
 
-    <!-- Floating Radar Focus Mode HUD Banner -->
-    <div id="radar-focus-banner" class="radar-focus-banner">
+    <!-- Clean Airspace Filter Pill -->
+    <div id="radar-focus-banner" class="radar-focus-banner all-airspace">
       <div class="focus-banner-left">
-        <span class="focus-pulse-dot"></span>
-        <span class="focus-title">FOCUSED TRAVEL: <strong style="color: #00f0ff;">DEL ➔ BOM</strong> &bull; (Isolating suitable flights)</span>
+        <span class="focus-pulse-dot amber"></span>
+        <span class="focus-title">Live Airspace • Loading ADS-B stream...</span>
       </div>
-      <button class="btn-focus-toggle" onclick="window.aeroApp.showAllAirspace()">🌐 Show All Airspace</button>
+      <div style="display: flex; gap: 8px; align-items: center;">
+        <button type="button" id="btn-toggle-verified-only" class="btn-focus-toggle" onclick="window.aeroApp.toggleVerifiedOnlyFilter()">Verified Routes Only</button>
+        <button type="button" class="btn-focus-toggle" onclick="window.aeroApp.openDrawer('roster')">Traffic List</button>
+      </div>
     </div>
   </main>
 
-  <!-- ========================================================================
-       FLIGHTRADAR24 LEFT AIRCRAFT INSPECTOR (SLIDING DRAWER)
-       ======================================================================== -->
-  <aside id="fr24-aircraft-panel" class="fr24-aircraft-panel">
-    <!-- Header with Livery Background -->
+  <!-- Flightradar24-Style Left Aircraft Card -->
+  <aside id="fr24-aircraft-panel" class="fr24-aircraft-panel" aria-label="Selected aircraft details">
     <div class="fr24-panel-header">
-      <button class="panel-close-btn" onclick="window.aeroApp.closeAircraftPanel()" title="Close Inspector">✕</button>
-      <div id="insp-flight-num" class="panel-flight-number">QP-1322</div>
-      <div id="insp-airline" class="panel-airline-name">Akasa Air</div>
-      <div id="insp-aircraft" class="panel-aircraft-type">Boeing 737 MAX 8 • VT-YAB</div>
+      <button type="button" class="panel-close-btn" onclick="window.aeroApp.closeAircraftPanel()" aria-label="Close panel">✕</button>
+      <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding-right: 30px;">
+        <span id="insp-flight-num" class="panel-flight-number">—</span>
+        <span id="insp-callsign-chip" class="fr24-code-chip" style="display: none;"></span>
+        <span id="insp-actype-chip" class="fr24-code-chip" style="display: none;"></span>
+      </div>
+      <div id="insp-airline" class="panel-airline-name">Select an aircraft on the map</div>
     </div>
 
-    <!-- Route Display -->
-    <div class="fr24-route-box">
+    <!-- Live Aircraft Photo from Planespotters.net (100% Free Public API) -->
+    <div id="insp-photo-box" class="fr24-photo-box">
+      <div class="fr24-photo-empty">
+        <span id="insp-aircraft-model" style="color: #cbd5e1; font-weight: 600;">—</span>
+        <span>Aircraft photo loads automatically when available</span>
+      </div>
+    </div>
+
+    <!-- Signature Crisp White Route Header (COK -> BOM style) -->
+    <div class="fr24-light-route-card">
       <div class="route-nodes-row">
         <div class="route-node-big">
-          <div id="insp-orig-code" class="route-iata-code">BOM</div>
-          <div id="insp-orig-city" class="route-city-name">Mumbai, India</div>
-          <div id="insp-dep-time" class="route-time-val">11:15 AM</div>
+          <div id="insp-orig-code" class="route-iata-code">—</div>
+          <div id="insp-orig-city" class="route-city-name">Origin</div>
+          <div id="insp-orig-tz" class="route-tz">IST (UTC +05:30)</div>
         </div>
 
-        <div class="route-flight-plane">✈</div>
+        <div class="fr24-plane-badge-circle" aria-hidden="true">✈</div>
 
         <div class="route-node-big right">
-          <div id="insp-dest-code" class="route-iata-code">GOI</div>
-          <div id="insp-dest-city" class="route-city-name">Goa, India</div>
-          <div id="insp-arr-time" class="route-time-val">12:25 PM</div>
-        </div>
-      </div>
-
-      <!-- Flight Progress Bar -->
-      <div class="fr24-progress-container">
-        <div class="fr24-progress-track">
-          <div id="insp-progress-fill" class="fr24-progress-fill" style="width: 65%;"></div>
-        </div>
-        <div class="fr24-progress-stats">
-          <span id="insp-progress-pct">65% Completed</span>
-          <span id="insp-duration">Duration: 1h 10m</span>
+          <div id="insp-dest-code" class="route-iata-code">—</div>
+          <div id="insp-dest-city" class="route-city-name">Destination</div>
+          <div id="insp-dest-tz" class="route-tz">IST (UTC +05:30)</div>
         </div>
       </div>
     </div>
 
-    <!-- Avionics Live Instruments Cluster -->
-    <div class="fr24-instruments-grid">
-      <div class="avionics-tile">
-        <div class="avionics-label">Baro Altitude</div>
-        <div id="insp-altitude" class="avionics-value" style="color: var(--fr24-yellow);">26,000 FT</div>
+    <!-- 2x2 Timing & Speed Grid -->
+    <div class="fr24-timing-grid">
+      <div class="fr24-timing-cell">
+        <span class="fr24-timing-label">Airborne</span>
+        <span id="insp-dep-time" class="fr24-timing-val">—</span>
       </div>
-      <div class="avionics-tile">
-        <div class="avionics-label">Ground Speed</div>
-        <div id="insp-speed" class="avionics-value">430 KTS</div>
+      <div class="fr24-timing-cell">
+        <span class="fr24-timing-label">Est. Arrival</span>
+        <span id="insp-arr-time" class="fr24-timing-val" style="color: #b45309;">—</span>
       </div>
-      <div class="avionics-tile">
-        <div class="avionics-label">Vertical Speed</div>
-        <div id="insp-vspeed" class="avionics-value" style="color: var(--emerald-accent);">+120 FPM</div>
+      <div class="fr24-timing-cell">
+        <span class="fr24-timing-label">Baro Alt</span>
+        <span id="insp-altitude" class="fr24-timing-val">—</span>
       </div>
-      <div class="avionics-tile">
-        <div class="avionics-label">True Track (Heading)</div>
-        <div id="insp-heading" class="avionics-value">166°</div>
-      </div>
-      <div class="avionics-tile">
-        <div class="avionics-label">Mode-S Squawk</div>
-        <div id="insp-squawk" class="avionics-value" style="color: var(--cyan-primary);">2341</div>
-      </div>
-      <div class="avionics-tile">
-        <div class="avionics-label">Transponder ICAO24</div>
-        <div id="insp-icao24" class="avionics-value" style="color: var(--emerald-accent); font-family: var(--font-mono); font-size: 16px;">#801642</div>
+      <div class="fr24-timing-cell">
+        <span class="fr24-timing-label">Ground Spd</span>
+        <span id="insp-speed" class="fr24-timing-val">—</span>
       </div>
     </div>
 
-    <!-- Genuine ADS-B Telemetry Provenance Banner -->
-    <div class="fr24-data-provenance">
-      <span class="provenance-dot"></span>
-      <span id="insp-provenance">GENUINE ADS-B • OPENSKY NETWORK TELEMETRY</span>
+    <!-- Distance Flown / Remaining Progress Bar -->
+    <div class="fr24-light-progress-wrap">
+      <div class="fr24-light-progress-track">
+        <div id="insp-progress-fill" class="fr24-light-progress-fill" style="width: 0%;"></div>
+      </div>
+      <div class="fr24-light-progress-meta">
+        <span id="insp-progress-left">—</span>
+        <span id="insp-progress-right">—</span>
+      </div>
     </div>
 
-    <!-- Mini Altitude & Speed Profile Chart -->
-    <div class="fr24-profile-box">
-      <div style="display: flex; justify-content: space-between; align-items: center;">
-        <span style="font-size: 11px; font-family: var(--font-mono); color: #94a3b8; text-transform: uppercase;">Flight Vertical Profile</span>
-        <span id="insp-flight-phase" style="font-size: 10px; font-family: var(--font-mono); color: var(--emerald-accent);">CRUISE PHASE</span>
-      </div>
-      <canvas id="miniProfileCanvas" class="profile-canvas"></canvas>
+    <!-- Live Airport METAR Weather Strip -->
+    <div id="insp-weather-strip" class="fr24-weather-strip" style="display: none;"></div>
+
+    <!-- Telemetry Details -->
+    <div style="padding: 12px 16px; display: grid; grid-template-columns: 1fr 1fr; gap: 8px; font-size: 11.5px; color: #cbd5e1;">
+      <div><span style="color: #64748b;">Aircraft:</span> <strong id="insp-aircraft">—</strong></div>
+      <div><span style="color: #64748b;">Reg:</span> <strong id="insp-reg">—</strong></div>
+      <div><span style="color: #64748b;">Vertical:</span> <strong id="insp-vspeed">—</strong></div>
+      <div><span style="color: #64748b;">Track:</span> <strong id="insp-heading">—</strong></div>
+      <div><span style="color: #64748b;">Squawk:</span> <strong id="insp-squawk">—</strong></div>
+      <div><span style="color: #64748b;">ICAO24:</span> <strong id="insp-icao24" style="font-family: var(--font-mono);">—</strong></div>
     </div>
 
-    <!-- Quick Action Buttons -->
-    <div class="fr24-panel-actions">
-      <div style="display: flex; gap: 8px;">
-        <button id="btn-toggle-camera-lock" class="btn-fr24-ghost" style="flex: 1;" onclick="window.aeroApp.toggleCameraLock()">
-          🎯 Camera Lock: ON
-        </button>
-        <button class="btn-fr24-ghost" style="flex: 1;" onclick="window.aeroApp.openPriceForFlight()">
-          📈 Price Intel
-        </button>
-      </div>
-      <button class="btn-fr24-primary" onclick="window.aeroApp.openBoardingPass(window.aeroApp.selectedFlight?.id)">
-        🎫 View Boarding Pass
-      </button>
+    <!-- Clean Bottom Action Bar -->
+    <div style="padding: 12px 16px; margin-top: auto; border-top: 1px solid #2f3744; display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; background: #1a1f27;">
+      <button type="button" id="btn-toggle-camera-lock" class="btn-fr24-ghost" style="padding: 8px 8px; font-size: 11.5px;" onclick="window.aeroApp.toggleCameraLock()">Follow: OFF</button>
+      <button type="button" id="btn-save-radar-watchlist" class="btn-fr24-ghost" style="padding: 8px 8px; font-size: 11.5px;" onclick="window.aeroApp.saveSelectedFlightToWatchlist()">+ Watchlist</button>
+      <a id="btn-verify-fr24" href="https://www.flightradar24.com" target="_blank" rel="noopener noreferrer" class="btn-fr24-ghost" style="padding: 8px 8px; font-size: 11.5px; text-decoration: none; text-align: center;">FR24 ↗</a>
+      <button type="button" id="btn-search-corridor" class="btn-fr24-primary" style="grid-column: span 3; background: #f5c518; color: #111827; border: none;" onclick="window.aeroApp.searchSelectedCorridor()">Compare Flights & Fares on Route</button>
     </div>
   </aside>
 
-  <!-- ========================================================================
-       SLIDE-OVER DRAWERS (ROSTER, PRICES, DEALS, FLEET)
-       ======================================================================== -->
+  <!-- Slide-Over Traffic List Drawer -->
   <div id="fr24-drawer-backdrop" class="fr24-drawer-backdrop" onclick="window.aeroApp.closeAllDrawers()"></div>
-
-  <!-- Drawer 1: Flight Roster & Booking Matrix -->
   <div id="drawer-roster" class="fr24-drawer">
     <div class="fr24-drawer-header">
       <div>
-        <div class="drawer-title">Flight Corridors & Roster</div>
-        <div class="drawer-subtitle">Filter domestic & international flights by stops, departure time, and convenience</div>
+        <div class="drawer-title">Live Airspace Traffic</div>
+        <div class="drawer-subtitle">Active aircraft tracked via ADS-B</div>
       </div>
-      <button class="panel-close-btn" onclick="window.aeroApp.closeAllDrawers()">✕</button>
+      <button type="button" class="panel-close-btn" onclick="window.aeroApp.closeAllDrawers()">✕</button>
     </div>
-
     <div class="drawer-content">
-      <!-- Sector Buttons -->
-      <div style="display: flex; gap: 8px; margin-bottom: 16px; flex-wrap: wrap;">
-        <button class="layer-btn active sector-pill-btn" data-type="all">All Corridors</button>
-        <button class="layer-btn sector-pill-btn" data-type="domestic">🇮🇳 Domestic</button>
-        <button class="layer-btn sector-pill-btn" data-type="international">🌐 International</button>
+      <div style="display: flex; gap: 8px; margin-bottom: 12px; flex-wrap: wrap;">
+        <button type="button" class="layer-btn active sector-pill-btn" data-type="all">All Traffic</button>
+        <button type="button" class="layer-btn sector-pill-btn" data-type="domestic">Domestic</button>
+        <button type="button" class="layer-btn sector-pill-btn" data-type="international">International</button>
       </div>
-
-      <!-- Filters Grid -->
-      <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 16px;">
-        <select id="roster-stops" class="fr24-search-input" style="padding: 8px 12px; cursor: pointer;">
-          <option value="all">Stops: Any</option>
-          <option value="0">Direct Non-Stop Only</option>
-          <option value="1">1 Stop Transit</option>
-        </select>
-
-        <select id="roster-time" class="fr24-search-input" style="padding: 8px 12px; cursor: pointer;">
-          <option value="all">Departure: Any Time</option>
-          <option value="morning">Morning (05:00 - 12:00)</option>
-          <option value="afternoon">Afternoon (12:00 - 17:00)</option>
-          <option value="evening">Evening (17:00 - 22:00)</option>
-          <option value="night">Night / Red-Eye</option>
-        </select>
+      <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; background: rgba(255,255,255,0.03); border: 1px solid var(--border-subtle); border-radius: 8px; padding: 8px 12px;">
+        <label style="display: flex; align-items: center; gap: 8px; font-size: 12px; color: #cbd5e1; cursor: pointer;">
+          <input type="checkbox" id="drawer-verified-only" onchange="window.aeroApp.toggleVerifiedOnlyFilter(this.checked)" />
+          <span>Verified routes only</span>
+        </label>
+        <span id="drawer-live-count" style="font-family: var(--font-mono); font-size: 11px; color: #f5c518;">—</span>
       </div>
-
-      <!-- Convenience Slider & Amenities -->
-      <div style="background: rgba(255, 255, 255, 0.03); border: 1px solid var(--border-subtle); border-radius: 12px; padding: 12px 14px; margin-bottom: 18px;">
-        <div style="display: flex; justify-content: space-between; font-size: 12px; margin-bottom: 8px;">
-          <span style="color: #94a3b8;">Min Convenience Index:</span>
-          <span id="roster-conv-val" style="color: var(--cyan-primary); font-family: var(--font-mono); font-weight: 700;">70%+</span>
-        </div>
-        <input type="range" id="roster-conv-slider" min="50" max="98" value="70" step="2" style="width: 100%; accent-color: var(--cyan-primary); cursor: pointer;" />
-        <div style="display: flex; gap: 6px; margin-top: 10px; flex-wrap: wrap;">
-          <button id="btn-amenity-digiyatra" class="layer-btn">⚡ DigiYatra</button>
-          <button id="btn-amenity-wifi" class="layer-btn">📶 Wi-Fi</button>
-          <button id="btn-amenity-legroom" class="layer-btn">💺 Extra Legroom</button>
-        </div>
-      </div>
-
-      <!-- Flight Cards List -->
-      <div id="roster-cards-container" style="display: flex; flex-direction: column; gap: 10px;">
-        <!-- Populated dynamically -->
-      </div>
+      <div id="roster-cards-container" style="display: flex; flex-direction: column; gap: 8px;"></div>
     </div>
   </div>
 
-  <!-- Drawer 2: Price Intelligence & 30-Day Forecast -->
-  <div id="drawer-prices" class="fr24-drawer">
-    <div class="fr24-drawer-header">
-      <div>
-        <div class="drawer-title">Price Intelligence & Forecast</div>
-        <div class="drawer-subtitle">45-day historical dips vs 30-day AI predicted price surge models</div>
-      </div>
-      <button class="panel-close-btn" onclick="window.aeroApp.closeAllDrawers()">✕</button>
-    </div>
+  <!-- Bottom Verified Flights Strip -->
+  <div id="fr24-bottom-dock" class="fr24-bottom-dock"></div>
 
-    <div class="drawer-content">
-      <!-- Corridor Switcher -->
-      <div style="margin-bottom: 16px;">
-        <label style="font-size: 11px; font-family: var(--font-mono); color: #94a3b8; display: block; margin-bottom: 4px;">SELECT CORRIDOR:</label>
-        <select id="price-flight-selector" class="fr24-search-input" style="padding: 8px 12px; cursor: pointer; width: 100%;">
-          <!-- Populated dynamically -->
-        </select>
-      </div>
-
-      <!-- Canvas Chart Box -->
-      <div style="background: rgba(0,0,0,0.45); border: 1px solid var(--border-subtle); border-radius: 16px; padding: 16px; margin-bottom: 18px;">
-        <div style="font-size: 13px; font-weight: 700; color: #fff; margin-bottom: 8px;">Historical & Predicted Fare Curve (₹)</div>
-        <div style="width: 100%; height: 260px; position: relative;">
-          <canvas id="priceTrendCanvas" style="width: 100%; height: 100%;"></canvas>
-        </div>
-        <div style="display: flex; justify-content: space-between; font-size: 10px; font-family: var(--font-mono); color: #64748b; margin-top: 8px;">
-          <span>◀ PAST 45 DAYS (RECORDED)</span>
-          <span>30-DAY AI FORECAST ▶</span>
-        </div>
-      </div>
-
-      <!-- Best Day to Book Card -->
-      <div style="background: rgba(255, 215, 0, 0.06); border: 1px solid rgba(255, 215, 0, 0.25); border-radius: 16px; padding: 18px; margin-bottom: 16px;">
-        <div style="display: flex; justify-content: space-between; align-items: center;">
-          <span style="font-size: 11px; font-family: var(--font-mono); color: #94a3b8;">ACTIONABLE ADVICE</span>
-          <span id="price-action-badge" class="fr24-status-ticker" style="color: var(--emerald-accent); border-color: rgba(16, 185, 129, 0.4); background: rgba(16, 185, 129, 0.1);">BUY NOW</span>
-        </div>
-
-        <div style="margin: 12px 0;">
-          <div style="font-size: 12px; color: #94a3b8;">Cheapest Day to Book:</div>
-          <div id="price-best-day" style="font-family: var(--font-display); font-size: 28px; font-weight: 700; color: #fff;">Tuesday</div>
-        </div>
-
-        <div style="background: rgba(0,0,0,0.3); border-radius: 10px; padding: 10px 12px; margin-bottom: 12px;">
-          <div style="font-size: 11px; color: #94a3b8;">Estimated Maximum Savings:</div>
-          <div id="price-savings" style="font-family: var(--font-mono); font-size: 20px; font-weight: 700; color: var(--emerald-accent);">₹1,150</div>
-        </div>
-
-        <p id="price-rec-summary" style="font-size: 12px; color: #cbd5e1; line-height: 1.4;"></p>
-      </div>
-
-      <button id="btn-price-drop-alert" class="btn-fr24-primary" style="width: 100%;">
-        🔔 Enable Fare Drop Ping (SMS/WhatsApp)
-      </button>
-    </div>
-  </div>
-
-  <!-- Drawer 3: Deals & Recommendations -->
-  <div id="drawer-deals" class="fr24-drawer">
-    <div class="fr24-drawer-header">
-      <div>
-        <div class="drawer-title">Smart Picks & Verified Deals</div>
-        <div class="drawer-subtitle">Multi-factor convenience scoring & instant 1-click coupon discounts</div>
-      </div>
-      <button class="panel-close-btn" onclick="window.aeroApp.closeAllDrawers()">✕</button>
-    </div>
-
-    <div class="drawer-content">
-      <!-- Recommendations Section -->
-      <div style="font-size: 14px; font-weight: 700; color: #fff; margin-bottom: 10px;">⭐ AeroTrack Choice Flight Picks</div>
-      <div id="recommendations-grid" style="display: flex; flex-direction: column; gap: 10px; margin-bottom: 24px;">
-        <!-- Populated dynamically -->
-      </div>
-
-      <!-- Verified Coupons Section -->
-      <div style="font-size: 14px; font-weight: 700; color: #fff; margin-bottom: 10px;">⚡ 1-Click Promotional Coupons</div>
-      <div id="deals-coupons-grid" style="display: flex; flex-direction: column; gap: 10px;">
-        <!-- Populated dynamically -->
-      </div>
-    </div>
-  </div>
-
-  <!-- Drawer 4: Fleet Operations & Asset Logger -->
-  <div id="drawer-fleet" class="fr24-drawer">
-    <div class="fr24-drawer-header">
-      <div>
-        <div class="drawer-title">Fleet Operations & Management</div>
-        <div class="drawer-subtitle">Real-time telemetry stats, flight logger, and cluster synchronization</div>
-      </div>
-      <button class="panel-close-btn" onclick="window.aeroApp.closeAllDrawers()">✕</button>
-    </div>
-
-    <div class="drawer-content">
-      <!-- Telemetry Counters -->
-      <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 20px;">
-        <div class="avionics-tile">
-          <div class="avionics-label">Total Tracked</div>
-          <div id="stat-fleet-total" class="avionics-value" style="color: var(--cyan-primary);">12</div>
-        </div>
-        <div class="avionics-tile">
-          <div class="avionics-label">Active Airborne</div>
-          <div id="stat-fleet-inair" class="avionics-value" style="color: var(--emerald-accent);">9</div>
-        </div>
-      </div>
-
-      <!-- Add Flight Form -->
-      <div style="background: rgba(255, 255, 255, 0.03); border: 1px solid var(--border-subtle); border-radius: 16px; padding: 18px; margin-bottom: 20px;">
-        <div style="font-size: 14px; font-weight: 700; color: #fff; margin-bottom: 12px;">+ Log Airspace Flight Asset</div>
-        <form id="form-register-flight" style="display: flex; flex-direction: column; gap: 10px;">
-          <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
-            <input type="text" id="reg-flight-num" class="fr24-search-input" placeholder="Flight No (e.g. AI-820)" required />
-            <input type="text" id="reg-origin" class="fr24-search-input" placeholder="Origin (e.g. DEL)" required />
-          </div>
-          <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
-            <input type="text" id="reg-destination" class="fr24-search-input" placeholder="Destination (e.g. BOM)" required />
-            <select id="reg-status" class="fr24-search-input" style="cursor: pointer;">
-              <option value="In Flight">In Flight</option>
-              <option value="On Schedule">On Schedule</option>
-              <option value="Boarding">Boarding</option>
-            </select>
-          </div>
-          <button type="submit" class="btn-fr24-primary" style="margin-top: 6px;">
-            Deploy Asset into Airspace
-          </button>
-        </form>
-      </div>
-
-      <!-- Fleet Table -->
-      <div style="font-size: 14px; font-weight: 700; color: #fff; margin-bottom: 10px;">Live Fleet Matrix</div>
-      <div style="overflow-x: auto;">
-        <table style="width: 100%; border-collapse: collapse; font-size: 12px; text-align: left;">
-          <thead>
-            <tr style="border-bottom: 1px solid var(--border-subtle); font-family: var(--font-mono); color: #64748b;">
-              <th style="padding: 8px;">Flight</th>
-              <th style="padding: 8px;">Carrier</th>
-              <th style="padding: 8px;">Corridor</th>
-              <th style="padding: 8px;">Altitude</th>
-              <th style="padding: 8px; text-align: right;">Action</th>
-            </tr>
-          </thead>
-          <tbody id="fleet-table-body"></tbody>
-        </table>
-      </div>
-    </div>
-  </div>
-
-  <!-- ========================================================================
-       BOTTOM QUICK-SWITCH AIRCRAFT CAROUSEL
-       ======================================================================== -->
-  <div id="fr24-bottom-dock" class="fr24-bottom-dock">
-    <!-- Populated dynamically with flight chips -->
-  </div>
-
-  <!-- Digital Boarding Pass Modal -->
-  <div id="modal-boarding-pass" class="cyber-modal-backdrop">
-    <div class="cyber-modal-window" style="max-width: 680px;">
-      <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px;">
-        <span style="font-family: var(--font-display); font-size: 18px; font-weight: 700; color: #fff;">DGCA BOARDING PASS</span>
-        <button onclick="document.getElementById('modal-boarding-pass').classList.remove('active')" style="background: none; border: none; color: #fff; font-size: 20px; cursor: pointer;">✕</button>
-      </div>
-      <div id="boarding-pass-modal-content"></div>
-    </div>
-  </div>
-
-  <!-- External Leaflet JS -->
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
-
-  <!-- AeroTrack Modules -->
   <script src="js/audio-effects.js"></script>
   <script src="js/standalone-store.js"></script>
   <script src="js/radar.js"></script>
-  <script src="js/price-tracker.js"></script>
   <script src="js/app.js"></script>
 </body>
 </html>
